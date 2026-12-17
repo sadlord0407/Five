@@ -134,16 +134,10 @@ func probe_thumb(tick: int):
 	var pad := THUMB
 	if OS.get_cmdline_user_args().has("--wide"): pad.x += 160
 	var finger: Vector2 = display_point(pad)
-	var edges: Array = stage.controls.warning_contours()
-	var gap := INF
-	for edge in edges:
-		for i in range(1,edge.size()):
-			var nearest := Geometry2D.get_closest_point_to_segment(stage.controls.to_local(finger),edge[i-1],edge[i])
-			gap = minf(gap,stage.controls.to_global(nearest).distance_to(finger))
-	var feet: Vector2 = stage.to_global(stage.screen(stage.hero.pos))
-	var marked: bool = stage.foot_warning()
-	var held: bool = stage.controls.captures.get(2,"") == "attack"
-	print("Thumb ",tick," gap ",gap," foot distance ",feet.distance_to(finger)," danger ",marked," held ",held," hero ",stage.hero.state)
-	var visible: bool = gap > 50.0 and gap != INF and feet.distance_to(finger)>100 and held
-	if tick == 1274: thumb_pass = visible and marked
-	if tick == 1280: thumb_pass = thumb_pass and visible and stage.hero.state == "jump" and not marked
+	var rig:Node3D = stage.models.hero
+	var center:Vector2 = stage.cam.unproject_position(rig.position + Vector3.UP)
+	var held:bool = stage.controls.captures.get(2,"")=="attack"
+	var visible:bool = root.get_visible_rect().has_point(center) and center.distance_to(finger)>100 and held
+	print("Thumb ",tick," distance ",center.distance_to(finger)," held ",held," hero ",stage.hero.state)
+	if tick == 1274: thumb_pass = visible and stage.hero.state=="charge"
+	if tick == 1280: thumb_pass = thumb_pass and visible and stage.hero.state=="jump"

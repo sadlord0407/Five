@@ -12,6 +12,7 @@ export_credentials.cfg
 # Builds
 build/
 *.apk
+*.apk.idsig
 *.aab
 *.pck
 *.zip

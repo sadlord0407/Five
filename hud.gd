@@ -5,9 +5,9 @@ const BOLD := preload("res://fonts/Jost_700Bold.ttf")
 const TITLE := preload("res://fonts/CormorantGaramond_700Bold.ttf")
 const INK := Color("091221")
 const CREAM := Color("fff1cb")
-const GOLD := Color("ebba71")
+const GOLD := Color("f2c883")
 const ICE := Color("84fbff")
-const MIST := Color("c8dde4")
+const MIST := Color("e5e7ed")
 const PERKS := {
 	"edge":["Острие","+15% к силе ударов","attack"],
 	"wind":["Попутный ветер","Время до рывка −20%","dash"],
@@ -15,14 +15,22 @@ const PERKS := {
 	"stone":["Стальная воля","+18 к запасу здоровья","stone"],
 	"spring":["Живой родник","Ещё +36 здоровья","spring"]
 }
-const ACTIONS := {"attack":[Vector2(1160,590),72.0],"dash":[Vector2(1015,615),51.0],"jump":[Vector2(1170,440),51.0]}
-const KEYBINDS := {KEY_J:"attack",KEY_Z:"attack",KEY_K:"dash",KEY_SHIFT:"dash",KEY_X:"dash",KEY_SPACE:"jump",KEY_L:"jump"}
+const ACTIONS := {
+	"attack":[Vector2(1160,590),72.0], "dash":[Vector2(1015,615),51.0],
+	"jump":[Vector2(1170,440),51.0], "block":[Vector2(1018,470),51.0]
+}
+const KEYBINDS := {
+	KEY_J:"attack", KEY_Z:"attack", KEY_K:"dash", KEY_SHIFT:"dash", KEY_X:"dash",
+	KEY_SPACE:"jump", KEY_L:"jump", KEY_F:"block", KEY_C:"block"
+}
 var game
 var extra := 0.0
 var captures := {}
 var keys := {}
 var muted := false
 var help := false
+var touch_ui := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
+var pointer := Vector2(-2000,-2000)
 
 func joystick() -> Vector2:
 	return Vector2(133-extra,582)
@@ -43,6 +51,8 @@ func direction() -> Vector2:
 
 func handle(event: InputEvent):
 	if event is InputEventScreenTouch:
+		touch_ui = true
+		pointer = Vector2(-2000,-2000)
 		if event.canceled: release(event.index,true)
 		elif event.pressed: press(event.index,to_local(event.position))
 		else: release(event.index)
@@ -52,19 +62,23 @@ func handle(event: InputEvent):
 		if event.pressed: press(-2,to_local(event.position))
 		else: release(-2)
 	elif event is InputEventMouseMotion:
-		drag(-2,to_local(event.position))
+		pointer = to_local(event.position)
+		drag(-2,pointer)
 	elif event is InputEventKey and not event.echo:
 		var k: int = event.physical_keycode if event.physical_keycode else event.keycode
 		if event.pressed:
 			if k == KEY_M: mute()
+			elif k == KEY_H: touch_ui = not touch_ui
+			elif k == KEY_F1 and game.mode in ["title","pause"]: help = not help
 			elif k in [KEY_ESCAPE,KEY_P]:
 				if help: help = false
 				else: game.pause_game()
-			elif k == KEY_R and game.mode in ["won","lost","pause"]: game.begin()
+			elif k == KEY_B and game.mode=="title" and not help: game.start_run(true)
+			elif k == KEY_R and game.mode in ["won","lost","pause"]: game.start_run(game.practice)
 			elif game.mode == "choice" and k in [KEY_1,KEY_2,KEY_3]: game.choose(k-KEY_1)
 			elif k in [KEY_ENTER,KEY_KP_ENTER]:
 				if help: help = false
-				elif game.mode in ["title","lost","won"]: game.begin()
+				elif game.mode in ["title","lost","won"]: game.start_run(game.mode!="title" and game.practice)
 				elif game.mode == "pause": game.pause_game()
 			elif game.mode == "play":
 				keys[k] = true
@@ -93,22 +107,23 @@ func press(id: int, p: Vector2):
 		return
 	match game.mode:
 		"title","lost","won":
-			if Rect2(452,469,376,94).has_point(p): game.begin()
-			elif Rect2(465,570,350,75).has_point(p):
-				if game.mode == "title": help = true
-				else: go_home()
+			if Rect2(452,469,376,94).has_point(p): game.start_run(game.mode!="title" and game.practice)
+			elif game.mode=="title" and Rect2(378,570,255,75).has_point(p): game.start_run(true)
+			elif game.mode=="title" and Rect2(647,570,255,75).has_point(p): help=true
+			elif game.mode!="title" and Rect2(465,570,350,75).has_point(p): go_home()
 		"choice":
 			for i in 3:
 				if Rect2(201+300*i,252,278,258).has_point(p): game.choose(i)
 		"pause":
 			if Rect2(450,268,380,81).has_point(p) or p.distance_to(Vector2(1218+extra,48)) < 40: game.pause_game()
-			elif Rect2(450,355,380,70).has_point(p): game.begin()
+			elif Rect2(450,355,380,70).has_point(p): game.start_run(game.practice)
 			elif Rect2(450,433,380,68).has_point(p): help = true
 			elif Rect2(450,513,380,68).has_point(p): go_home()
 		"play":
 			if p.distance_to(Vector2(1218+extra,48)) < 39:
 				game.pause_game()
 				return
+			if not touch_ui and id == -2: return
 			for key in ACTIONS:
 				if p.distance_to(action_xy(key)) <= ACTIONS[key][1]+12:
 					capture(id,key)
@@ -120,12 +135,12 @@ func press(id: int, p: Vector2):
 func go_home():
 	game.reset_input()
 	game.mode = "title"
+	game.wave = 1
 	game.fx.clear()
-	game.red = 0
+	game.enemies.clear()
 	game.sound.music("title")
 	game.hero = game.fighter("hero",Vector2(-306,235))
 	game.hero.dir = Vector2(1,-0.3).normalized()
-	game.intro[1] = game.hero
 
 func drag(id: int, p: Vector2):
 	if captures.get(id,"") == "stick":
@@ -144,7 +159,8 @@ func release(id: int, canceled: bool = false):
 func label(s: String, x: float, y: float, size: int, color: Color = CREAM, font: Font = TEXT):
 	var width := font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
 	var point := Vector2(roundf(x-width*0.5),roundf(y+size*0.32))
-	draw_string(font,point+Vector2(0,2),s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,Color(0.02,0.03,0.06,0.85))
+	if color != INK:
+		draw_string(font,point+Vector2(0,2),s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,Color(0.02,0.03,0.06,0.85))
 	draw_string(font,point,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,color)
 
 func diamond(x: float, y: float, r: float, c: Color):
@@ -162,20 +178,32 @@ func plaque(x: float, y: float, w: float, h: float, color: Color, rim: Color):
 	p.append(p[0])
 	draw_polyline(p,rim,1.6,true)
 
+func star(p: Vector2, r: float, color: Color):
+	var points := PackedVector2Array()
+	for i in 8:
+		var d := Vector2.from_angle(PI*i/4)
+		points.append(p + d*r*(1.0 if i%2==0 else 0.26))
+	draw_colored_polygon(points,color)
+
 func header(s: String, y: float, size: int, side: float):
-	side = maxf(side,TITLE.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x*0.5+22)
+	side = maxf(side,TITLE.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x*0.5+24)
 	label(s,640,y,size,CREAM,TITLE)
 	for i in [-1,1]:
-		diamond(640+side*i,y,4,GOLD)
-		draw_line(Vector2(640+side*i,y),Vector2(640+(side+40)*i,y),GOLD,1.5)
+		var p := Vector2(640+side*i,y)
+		star(p,7,GOLD)
+		draw_line(p+Vector2(11*i,0),p+Vector2(62*i,0),GOLD,1.0,true)
+		diamond(p.x+62*i,y,2.5,GOLD)
 
 func option(s: String, y: float, focus: bool = false):
+	var hover := absf(pointer.x-640)<175 and absf(pointer.y-y)<32
 	if focus:
-		plaque(640,y,356,78,Color("112735"),GOLD)
-		plaque(640,y,344,66,Color("194457"),Color("b39163"))
-		for i in [-1,1]: diamond(640+i*145,y,4,GOLD)
-	else: plaque(640,y,342,61,Color("09192cdd"),Color("6e8899"))
-	label(s,640,y,28 if focus else 24,CREAM if focus else MIST,BOLD if focus else TEXT)
+		plaque(640,y,358,74,Color("161421f5"),GOLD)
+		plaque(640,y,348,64,CREAM if hover else Color("f2d09a"),Color("fff4c9"))
+		for i in [-1,1]: star(Vector2(640+i*145,y),8,Color("775130"))
+		label(s,640,y,29,INK,BOLD)
+	else:
+		plaque(640,y,342,59,Color("2b3353f0" if hover else "0b1328dd"),GOLD if hover else Color("aa9476"))
+		label(s,640,y,25,CREAM if hover else MIST)
 
 func icon(name: String, point: Vector2, col: Color, scale_factor: float = 1.0):
 	draw_set_transform(point,0,Vector2.ONE*scale_factor)
@@ -195,6 +223,11 @@ func icon(name: String, point: Vector2, col: Color, scale_factor: float = 1.0):
 			for y in [-5,10]:
 				draw_polyline(PackedVector2Array([Vector2(-20,y),Vector2(0,y-16),Vector2(20,y)]),col,5,true)
 			draw_line(Vector2(0,2),Vector2(0,25),col,4,true)
+		"block":
+			var rim := PackedVector2Array([Vector2(0,-26),Vector2(22,-17),Vector2(19,6),
+				Vector2(13,16),Vector2(0,26),Vector2(-13,16),Vector2(-19,6),Vector2(-22,-17),Vector2(0,-26)])
+			draw_polyline(rim,col,4.5,true)
+			star(Vector2(0,-2),13,col)
 		"stone":
 			draw_colored_polygon(PackedVector2Array([Vector2(0,-22),Vector2(19,-14),Vector2(15,9),Vector2(0,24),Vector2(-15,9),Vector2(-19,-14)]),col)
 			diamond(0,0,8,INK)
@@ -203,60 +236,37 @@ func icon(name: String, point: Vector2, col: Color, scale_factor: float = 1.0):
 			draw_line(Vector2(-19,0),Vector2(19,0),col,9,true)
 	draw_set_transform(Vector2.ZERO)
 
-func warning_contours() -> Array:
-	# Map the visible attack boundaries into the fixed HUD once per frame.
-	var edges := []
-	var view := global_transform.affine_inverse() * (game as Node2D).global_transform
-	for e in game.enemies:
-		if e.state not in ["wind","hold","strike"]: continue
-		var poly: PackedVector2Array = view * game.zone_points(e,1.0)
-		poly.append(poly[0])
-		edges.append(poly)
-	return edges
-
-func overlaps_warning(center: Vector2, radius: float, edges: Array) -> bool:
-	var limit := (radius+12.0)*(radius+12.0)
-	for e in edges:
-		for i in range(1,e.size()):
-			var v := Geometry2D.get_closest_point_to_segment(center,e[i-1],e[i])
-			if v.distance_squared_to(center) <= limit: return true
-	return false
-
-func circle_button(p: Vector2, r: float, active: bool, tint: Color, through := false):
-	if through:
-		# Keep the finger target and cooldown at the original position.
-		# Only the paint fades, to expose the red and white boundary.
-		draw_circle(p,r,Color("14304731" if active else "0b25341c"),true,-1,true)
-		draw_circle(p,r,Color(tint,0.51),false,1.65,true)
-		return
-	draw_circle(p,r+3,Color("0e102956"),true,-1,true)
-	draw_circle(p,r,Color("217283cb") if active else Color("16354869"),true,-1,true)
-	draw_circle(p,r,tint,false,2,true)
-	draw_arc(p,r-5,PI*1.09,PI*1.75,35,Color(tint,0.53),1.5,true)
+func circle_button(p: Vector2, r: float, active: bool, tint: Color):
+	draw_circle(p,r+1,Color("050a2080"),true,-1,true)
+	draw_circle(p,r,Color("295363ab") if active else Color("0b11266e"),true,-1,true)
+	draw_circle(p,r,tint,false,1.55,true)
+	draw_arc(p,r-4,PI*1.05,PI*1.78,35,Color(tint,0.55),1.0,true)
 
 func controls():
 	var j := joystick()
-	var edges := warning_contours()
-	circle_button(j,87,false,Color("c7dfedad"),overlaps_warning(j,87,edges))
+	circle_button(j,87,false,Color(GOLD,0.61))
 	for i in 4:
 		var d := Vector2.from_angle(i*PI/2)
 		draw_colored_polygon(PackedVector2Array([j+76*d,j+62*d+9*d.orthogonal(),j+62*d-9*d.orthogonal()]),Color("daeff7bd"))
 	var t: Vector2 = j + game.stick*57
-	draw_circle(t,32,Color("c0e8ff77"),true,-1,true)
-	draw_circle(t,32,Color("edfffccc"),false,1.8,true)
+	draw_circle(t,32,Color(CREAM,0.39),true,-1,true)
+	draw_circle(t,32,Color(CREAM,0.8),false,1.8,true)
 	for key in ACTIONS:
 		var xy := action_xy(key)
 		var r: float = ACTIONS[key][1]
 		var active := captures.values().has(key)
-		var cd: float = {"dash":game.dash_cd/game.dash_max,"jump":game.jump_cd/game.MAX_JUMP,"attack":0.0}[key]
+		var cd: float = 0.0
+		if key == "dash": cd = game.dash_cd/game.dash_max
+		elif key == "jump": cd = game.jump_cd/game.MAX_JUMP
 		var color := Color("fffbeb") if key == "attack" else Color("deffff")
-		var through := overlaps_warning(xy,r,edges)
-		circle_button(xy,r,active,Color(color,0.46 if cd > 0 else 0.85),through)
-		if through: color.a = 0.73
+		if key == "block" and active: color = ICE
+		circle_button(xy,r,active,Color(GOLD,0.48 if cd>0 else 0.85))
 		if cd > 0:
 			draw_arc(xy,r-4,-PI/2,-PI/2+TAU*(1-cd),42,color,5,true)
 			label("%.1f" % (game.dash_cd if key=="dash" else game.jump_cd),xy.x,xy.y,28,color,BOLD)
 		else: icon(key,xy,color,1.23 if key=="attack" else 1)
+		if key=="block" and game.parry_cd>0:
+			draw_arc(xy,r-5,-PI/2,-PI/2+TAU*(1-game.parry_cd/game.PARRY_COOLDOWN),36,ICE,3,true)
 		if key == "attack" and game.attack_time >= 0:
 			draw_arc(xy,r+4,-PI/2,-PI/2+TAU*game.attack_time/game.CHARGE,40,ICE,6,true)
 
@@ -279,124 +289,170 @@ func droplet(center: Vector2, fill: float):
 		draw_arc(pos,size*0.74,0.55,PI,20,ICE,2.2,true)
 		draw_circle(pos-Vector2(size*0.4,size*0.34),size*0.23,Color("ccffed"))
 
+func boss_meter(boss: Dictionary):
+	label("СЛОМАННЫЙ КЛИНОК    %s" % ("I" if boss.phase==1 else "II"),640,21,25,CREAM,TITLE)
+	var y := 51.0
+	var left := Vector2(434,y)
+	var right := Vector2(846,y)
+	var bronze := Color("4c2723")
+	draw_line(left,right,bronze,18)
+	draw_line(left,right,GOLD,15)
+	draw_line(left,right,INK,12)
+	var extent: float = 412.0*clampf(float(boss.hp)/boss.maxhp,0,1)
+	if extent > 0:
+		draw_rect(Rect2(left.x,y-5,extent,10),Color("a5112f"))
+		draw_rect(Rect2(left.x,y-5,extent,3),Color("dd2d41"))
+		draw_rect(Rect2(left.x,y-5,extent,1),Color("f77959"))
+	for side in [-1,1]:
+		var edge := Vector2(640+side*206,y)
+		var tip := edge+Vector2(side*37,0)
+		var p := PackedVector2Array([tip,edge+Vector2(0,-12),edge+Vector2(0,12)])
+		draw_colored_polygon(p,bronze)
+		p.append(tip)
+		draw_polyline(p,GOLD,1.8,true)
+		diamond(edge.x+side*10,y,4,CREAM)
+	diamond(640,y,14,GOLD)
+	diamond(640,y,11,bronze)
+	star(Vector2(640,y),6,CREAM)
+
 func health():
 	for i in 3:
-		droplet(Vector2(52-extra+i*38,46),clampf(float(game.hero.hp)*3/game.hero.maxhp-i,0,1))
-	label("%d / %d" % [game.hero.hp,game.hero.maxhp],204-extra,45,20,Color.WHITE,BOLD)
+		droplet(Vector2(51-extra+i*36,43),clampf(float(game.hero.hp)*3/game.hero.maxhp-i,0,1))
 	if game.wave < 4:
-		header("ВОЛНА  0%d" % game.wave,43,33,110)
+		header("ВОЛНА    "+["I","II","III"][game.wave-1],37,30,99)
 	else:
-		var boss: Dictionary = game.enemies[0]
-		label("СЛОМАННЫЙ КЛИНОК   %s" % ("I" if boss.phase == 1 else "II"),640,23,25,CREAM,TITLE)
-		var edge := Color("713429")
-		for w in [20,16,12]:
-			var color: Color = {20:edge,16:GOLD,12:INK}[w]
-			draw_line(Vector2(464,53),Vector2(816,53),color,w)
-		var amount: float = float(boss.hp)/boss.maxhp
-		if amount > 0:
-			draw_rect(Rect2(465,48,350*amount,10),Color("c71f35"))
-			draw_rect(Rect2(465,48,350*amount,3),Color("fe7655"))
-		for side in [1,-1]:
-			var tip := Vector2(640+side*219,53)
-			var end := Vector2(640+side*173,53)
-			var decoration := PackedVector2Array([tip,end+Vector2(0,-13),end+Vector2(0,13)])
-			draw_colored_polygon(decoration,edge)
-			decoration.append(tip)
-			draw_polyline(decoration,Color("ffcc66"),2,true)
-			diamond(end.x+side*10,53,5,CREAM)
-		draw_circle(Vector2(640,53),11,edge)
-		draw_circle(Vector2(640,53),9,GOLD,false,2.5,true)
-		diamond(640,53,5,CREAM)
-		if boss.punish and boss.state == "recover":
-			plaque(640,671,203,37,Color("103142e5"),ICE)
-			label("КОНТРАТАКА",640,670,20,ICE,BOLD)
-	if game.notice > 0 and game.cleared == 0 and not (game.wave==4 and game.enemies[0].state=="recover"):
-		var w := TEXT.get_string_size(game.message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+58
-		plaque(640,678,w,47,Color("07152fe8"),Color("537288"))
-		label(game.message,640,677,22,MIST)
+		boss_meter(game.enemies[0])
+	var pause_pos := Vector2(1218+extra,48)
+	circle_button(pause_pos,21,false,GOLD)
+	for i in [-1,1]:
+		draw_line(pause_pos+Vector2(5*i,-9),pause_pos+Vector2(5*i,9),CREAM,4,true)
+	if not touch_ui: return
+	controls()
+	if game.wave == 4 and game.enemies[0].state == "recover":
+		if game.enemies[0].punish:
+			plaque(640,672,200,36,Color("091626cf"),Color(ICE,0.6))
+			label("КОНТРАТАКА",640,671,20,ICE,BOLD)
+	elif game.notice > 0 and game.cleared == 0:
+		var w := TEXT.get_string_size(game.message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+48
+		plaque(640,675,w,43,Color("091626de"),Color(GOLD,0.53))
+		label(game.message,640,674,22,CREAM)
 
 func audio_icon():
 	var c := Vector2(1140+extra,48)
-	circle_button(c,25,false,Color("cedfe5ad"))
-	draw_colored_polygon(PackedVector2Array([c+Vector2(-13,-4),c+Vector2(-8,-4),c+Vector2(0,-12),c+Vector2(0,12),c+Vector2(-8,4),c+Vector2(-13,4)]),MIST)
+	circle_button(c,21,false,Color(GOLD,0.78))
+	draw_colored_polygon(PackedVector2Array([c+Vector2(-12,-4),c+Vector2(-8,-4),c+Vector2(0,-11),c+Vector2(0,11),c+Vector2(-8,4),c+Vector2(-12,4)]),CREAM)
 	if muted:
-		for i in [1,-1]: draw_line(c+Vector2(4,5*i),c+Vector2(14,-5*i),MIST,2,true)
+		for i in [1,-1]: draw_line(c+Vector2(4,5*i),c+Vector2(13,-5*i),CREAM,2,true)
 	else:
-		for i in [7,12]: draw_arc(c,i,-0.9,0.9,18,MIST,2,true)
+		for i in [7,12]: draw_arc(c,i,-0.9,0.9,18,CREAM,2,true)
 
 func cards():
-	header("ВОЛНА  0%d  ПРОЙДЕНА" % game.wave,138,46,240)
-	label("Выбери одно улучшение",640,201,26,MIST)
+	header("ВОЛНА   "+["I","II","III"][game.wave-1]+"   ПРОЙДЕНА",123,45,242)
+	label("Выбери одно улучшение",640,183,25,MIST)
+	var hp: int = game.hero.hp
+	var hp_cap: int = game.hero.maxhp
+	var heal := mini(12,hp_cap-hp)
 	for i in 3:
 		var x := 340+300*i
-		var perk: Array = PERKS[game.choice_set[i]]
-		plaque(x,381,278,258,Color("0d1f35f7"),GOLD)
-		circle_button(Vector2(x,321),44,false,Color("9edbdc"))
-		icon(perk[2],Vector2(x,321),ICE,0.85 if perk[2]=="attack" else 1.05)
-		label(perk[0],x,399,31,CREAM,TITLE)
-		label(perk[1],x,442,19,MIST)
-		diamond(x,482,5,GOLD)
-	label("Любой выбор восстанавливает 12 здоровья",640,571,24,ICE)
+		var key: String = game.choice_set[i]
+		var perk: Array = PERKS[key]
+		var desc: String = perk[1]
+		var enabled := true
+		if key == "spring":
+			var extra_hp := mini(36,hp_cap-hp-heal)
+			enabled = extra_hp > 0
+			desc = "Ещё +%d здоровья" % extra_hp if enabled else "Не даст прибавки"
+		var hover := Rect2(x-139,252,278,258).has_point(pointer)
+		var accent := GOLD if enabled else Color("9aa2b2")
+		plaque(x,381,278,258,Color("192542f0" if hover else "0d1429ef"),accent)
+		plaque(x,381,268,248,Color.TRANSPARENT,Color(accent,0.45 if hover else 0.17))
+		circle_button(Vector2(x,321),42,false,accent)
+		icon(perk[2],Vector2(x,321),CREAM if enabled else accent,0.83 if perk[2]=="attack" else 1.03)
+		label(perk[0],x,397,31,CREAM if enabled else accent,TITLE)
+		label(desc,x,438,19,MIST)
+		if touch_ui: star(Vector2(x,481),7,accent)
+		else: label(str(i+1),x,479,20,accent,BOLD)
+	label("Здоровье    %d / %d" % [hp,hp_cap],640,567,25,ICE)
+	label("Любой выбор восстановит %d здоровья" % heal if heal > 0 else "Здоровье полное",640,611,22,MIST)
 
 func guide():
-	plaque(640,357,838,552,Color("081a2bf6"),GOLD)
-	header("ШКОЛА КЛИНКА",140,41,181)
-	for i in 5:
-		var at := Vector2(309,224+i*72)
-		var icons := ["dash","attack","jump","stone","spring"]
-		icon(icons[i],at,ICE,0.73)
-		var lines := ["Джойстик или WASD для движения. Рывок — K.",
-			"Меч или J для серии. Удержание — выпад.",
-			"Прыжок или пробел. Удар при приземлении.",
-			"Уходи из красной зоны до её заполнения.",
-			"Бирюзовая метка даёт бонус к урону."]
-		label(lines[i],669,at.y,26,MIST)
-	label("Коснись экрана, чтобы вернуться",640,582,23,GOLD)
+	plaque(640,358,908,570,Color("0c132af8"),GOLD)
+	header("ШКОЛА КЛИНКА",132,41,184)
+	var lines := [
+		"Левый джойстик для движения, двойная стрелка вправо для рывка." if touch_ui else "WASD или стрелки для движения, K или Shift для рывка.",
+		"Коснись меча для удара, удерживай для выпада." if touch_ui else "Нажимай J для серии ударов, удерживай для выпада.",
+		"Стрелка вверх для прыжка с ударом." if touch_ui else "Пробел для прыжка с ударом при приземлении.",
+		"Удерживай щит, чтобы снизить урон на 65%." if touch_ui else "Удерживай F или C, чтобы снизить урон на 65%.",
+		"Золотой блик на клинке предупреждает об ударе.",
+		"Блок в последние 0,2 с перед ударом парирует атаку.",
+		"От тяжёлого удара уходи рывком или прыжком.",
+		"Когда босс опустит меч, бей в ответ."
+	]
+	var icons := ["dash","attack","jump","block","stone","block","dash","attack"]
+	for i in lines.size():
+		var y := 190+i*47
+		icon(icons[i],Vector2(264,y),GOLD,0.62)
+		label(lines[i],673,y,23,MIST)
+	label("Коснись экрана, чтобы вернуться" if touch_ui else "H  ·  Экранные кнопки      Esc  ·  Назад",640,580,22,GOLD)
+
+func fade_panel(start: float, end: float, a: float, b: float):
+	var c := Color("070c20")
+	var points := PackedVector2Array([Vector2(-750,start),Vector2(2030,start),Vector2(2030,end),Vector2(-750,end)])
+	draw_polygon(points,PackedColorArray([Color(c,a),Color(c,a),Color(c,b),Color(c,b)]))
+
+func title_page():
+	# Keep the duel visible through the open space between title and commands.
+	fade_panel(-900,0,0.9,0.83)
+	fade_panel(0,282,0.83,0)
+	fade_panel(403,720,0,0.9)
+	fade_panel(720,1620,0.9,1.0)
+	var crest := Vector2(640,51)
+	draw_circle(crest,20,Color("0e122a"),true,-1,true)
+	draw_circle(crest,20,GOLD,false,1.6,true)
+	draw_arc(crest,16,0.48,2.92,28,CREAM,1.4,true)
+	star(crest+Vector2(12,-16),8,CREAM)
+	for i in 9:
+		var ray := Vector2.from_angle(PI*1.5 + i*TAU/9)
+		draw_line(crest+ray*24,crest+ray*(32 if i==0 else 28),GOLD,1.4,true)
+	header("ДЕВЯТЫЙ КРУГ",119,68,286)
+	label("Три волны    ·    Один поединок",640,172,22,CREAM)
+	option("Начать бой",516,true)
+	for i in 2:
+		var x := 505+270*i
+		plaque(x,605,247,61,Color("0a162ee8"),Color(GOLD,.7))
+		label(("Дуэль" if touch_ui else "Дуэль   ·   B") if i==0 else "Управление",x,605,24,CREAM)
+	if not touch_ui:
+		label("Enter  ·  Начать      WASD  ·  Движение      J  ·  Меч      F  ·  Блок      K  ·  Рывок      Пробел  ·  Прыжок",640,682,20,MIST)
+
+func result_page():
+	var won: bool = game.mode == "won"
+	header("ПОБЕДА" if won else "ПОРАЖЕНИЕ",160,71,244)
+	label("Сломанный Клинок повержен" if won else ("Сломанный Клинок" if game.wave==4 else "Волна %d" % game.wave),640,233,26,MIST)
+	var values := [game.kill_count,game.evades,game.counter_count]
+	for i in 3:
+		var x := 405+235*i
+		label(str(values[i]),x,326,52,GOLD,TITLE)
+		label(["Побеждено","Уклонения","Контрудары"][i],x,385,23,MIST)
+	option("Ещё раз",516,true)
+	option("В меню",605)
 
 func _draw():
-	# The two upper buttons and attack controls move toward the edges on wide devices.
-	var black := Color("030d1f")
-	var upper := Color(black,0.63)
-	var lower := Color(black,0.0)
-	draw_polygon(PackedVector2Array([Vector2(-700,0),Vector2(2000,0),Vector2(2000,95),Vector2(-700,95)]),
-		PackedColorArray([upper,upper,lower,lower]))
 	if game.mode == "play":
+		fade_panel(-900,0,0.7,0.64)
+		fade_panel(0,108,0.64,0)
 		health()
-		controls()
-		var pos := Vector2(1218+extra,48)
-		circle_button(pos,25,false,Color("cedfe5ad"))
-		for i in [-1,1]: draw_line(pos+Vector2(5*i,-10),pos+Vector2(5*i,10),MIST,5,true)
+	elif game.mode == "title" and not help:
+		title_page()
 	else:
-		var is_title: bool = game.mode == "title"
-		draw_rect(Rect2(-750,-1200,2780,3500),Color(black,0.41 if is_title else 0.75))
+		draw_rect(Rect2(-750,-1200,2780,3500),Color("070c20bf"))
 		if help: guide()
-		elif is_title:
-			for i in 9:
-				var d := Vector2.from_angle(-PI/2+TAU*i/9)
-				diamond(640+d.x*41,98+d.y*41,5 if i==0 else 3,GOLD)
-			draw_circle(Vector2(640,98),33,Color("142b42de"),true,-1,true)
-			draw_circle(Vector2(640,98),33,GOLD,false,1.6,true)
-			icon("attack",Vector2(640,98),CREAM,0.6)
-			header("ДЕВЯТЫЙ КРУГ",210,84,344)
-			label("Три волны   ·   Один поединок",640,277,27,MIST)
-			option("Начать бой",516,true)
-			option("Управление",605)
 		elif game.mode == "choice": cards()
 		elif game.mode == "pause":
-			header("ПАУЗА",168,65,135)
+			header("ПАУЗА",165,63,135)
 			option("Продолжить",308,true)
 			option("Начать заново",390)
 			option("Управление",467)
 			option("В меню",547)
-		else:
-			var won: bool = game.mode == "won"
-			header("ПОБЕДА" if won else "ПОРАЖЕНИЕ",184,78,265)
-			label("Сломанный Клинок повержен" if won else ("Сломанный Клинок" if game.wave==4 else "Волна 0%d" % game.wave),640,260,29,MIST)
-			for i in 3:
-				var x := 405+235*i
-				var values := [game.kill_count,game.evades,game.counter_count]
-				label(str(values[i]),x,342,53,ICE,TITLE)
-				label(["Побеждено","Уклонения","Контрудары"][i],x,397,23,MIST)
-			option("Ещё раз",516,true)
-			option("В меню",605)
+			if not touch_ui: label("Esc  ·  Продолжить       H  ·  Экранные кнопки       M  ·  Звук",640,667,20,MIST)
+		else: result_page()
 	audio_icon()

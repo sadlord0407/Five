@@ -1,11 +1,12 @@
 extends Node2D
-## Fixed-step simulation in flat world coordinates. Project onto the courtyard only when drawing.
-const CENTER := Vector2(640,385)
+## Fixed-step combat simulation. Coordinates map to the arena’s horizontal XZ plane.
 const RADIUS := 428.0
-const FLAT := 0.48
 const MAX_DASH := 0.78
 const MAX_JUMP := 1.85
 const CHARGE := 0.30
+const PARRY_WINDOW := 0.20
+const PARRY_COOLDOWN := 0.45
+const BLOCK_REDUCTION := 0.65
 const WAVES := [
 	[["guard", Vector2(115,-245)]],
 	[["heavy", Vector2(-26,-118)],["swift", Vector2(338,15)]],
@@ -24,10 +25,12 @@ var enemies: Array = []
 var fx: Array = []
 var sound
 var controls
-var time := 0.0
 var elapsed := 0.0
 var attack_time := -1.0
 var held := false
+var guarding := false
+var parry_time := 0.0
+var parry_cd := 0.0
 var request := ""
 var buffer := 0.0
 var combo_window := 0.0
@@ -42,7 +45,6 @@ var evades := 0
 var cleared := 0.0
 var freeze := 0.0
 var shake := 0.0
-var red := 0.0
 var message := ""
 var notice := 0.0
 var stick := Vector2.ZERO
@@ -57,8 +59,8 @@ func fighter(kind: String, pos: Vector2) -> Dictionary:
 		"dir":pos.direction_to(Vector2.ZERO), "z":0.0, "phase":1, "flash":0.0,
 		"age":0.0, "duration":0.0, "p":0.0, "move":"cut", "combo":0,
 		"reach":122.0, "arc":1.25, "width":46.0, "iframes":0.0,
-		"cool":0.5, "origin":CENTER, "home":pos, "side":1.0, "step":0,
-		"lock":pos, "fired":false, "repeat":false, "punish":false}
+		"cool":0.5, "home":pos, "side":1.0, "step":0,
+		"lock":pos, "fired":false, "repeat":false, "punish":false, "hit_hero":false}
 
 func set_state(f: Dictionary, s: String, duration: float = 0.0):
 	f.state = s
@@ -80,19 +82,21 @@ func say(msg: String, seconds: float = 1.5):
 
 func reset_input():
 	held = false
+	guarding = false
+	parry_time = 0
 	request = ""
 	attack_time = -1.0
 	buffer = 0
 	stick = Vector2.ZERO
 	axis = Vector2.ZERO
 	if controls: controls.release_inputs()
-	if hero and hero.state == "charge": set_state(hero,"idle")
+	if hero and hero.state in ["charge","block"]: set_state(hero,"idle")
 
 func soundtrack():
 	sound.music("phase" if wave == 4 and enemies[0].phase == 2 else ("boss" if wave == 4 else "battle"))
 
-func begin(w: int = 1):
-	if w == 1 or not hero:
+func begin(w: int = 1, fresh: bool = false):
+	if fresh or w == 1 or not hero:
 		hero = fighter("hero",Vector2(0,208))
 		dash_max = MAX_DASH
 		jump_range = 144
@@ -106,7 +110,7 @@ func begin(w: int = 1):
 	mode = "play"
 	reset_input()
 	hero.pos = Vector2(-215,130) if w == 4 else Vector2(0,216)
-	hero.dir = Vector2.UP
+	hero.dir = hero.pos.direction_to(WAVES[w-1][0][1])
 	hero.z = 0
 	hero.iframes = 0
 	hero.flash = 0
@@ -114,10 +118,10 @@ func begin(w: int = 1):
 	fx.clear()
 	shake = 0
 	freeze = 0
-	red = 0
 	combo_window = 0
 	dash_cd = 0
 	jump_cd = 0
+	parry_cd = 0
 	danger_gap = 0.4
 	cleared = 0
 	enemies.clear()
@@ -129,10 +133,10 @@ func begin(w: int = 1):
 	soundtrack()
 	sound.play("boss" if w == 4 else "start")
 	match w:
-		1: say("Коснись меча для удара  ·  Удерживай для выпада",4.6)
-		2: say("Прыжок бьёт по площади при приземлении",3)
-		3: say("Уходи рывком из красной зоны",2.6)
-		4: say("Бей, когда его клинок опущен",3)
+		1: say("Заметишь золотой блик на клинке — нажми на щит",4.6)
+		2: say("Перепрыгни удар и атакуй при приземлении",3)
+		3: say("Уходи рывком в сторону от выпада",3)
+		4: say("Отрази удар и бей, когда босс опустит меч",3)
 
 func pause_game():
 	if mode == "play":
@@ -172,8 +176,19 @@ func queue_action(action: String):
 
 func button(action: String, down: bool):
 	if mode != "play" or cleared > 0: return
-	if action == "attack":
-		if down and not held:
+	if action == "block":
+		if down and not guarding:
+			attack_time = -1
+			request = ""
+			buffer = 0
+			# A short tap still gets the full window. Holding never renews it.
+			if is_zero_approx(parry_cd):
+				parry_time = PARRY_WINDOW
+				parry_cd = PARRY_COOLDOWN
+		guarding = down
+	elif action == "attack":
+		if down and not held and not guarding:
+			parry_time = 0
 			held = true
 			attack_time = 0
 		elif not down:
@@ -182,6 +197,7 @@ func button(action: String, down: bool):
 			attack_time = -1
 	elif down:
 		# Defenses have priority, cancelling an uncommitted attack.
+		parry_time = 0
 		attack_time = -1
 		queue_action(action)
 
@@ -199,10 +215,14 @@ func aim(distance: float) -> Vector2:
 			result = v.normalized()
 	return result.normalized()
 
+func can_defend() -> bool:
+	return hero.state in ["idle","run","charge","block"] or (
+		hero.state in ["slash","thrust","land"] and hero.p >= 0.42)
+
 func act():
 	var s: String = hero.state
-	var free := s in ["idle","run","charge"]
-	var cancel: bool = free or (s in ["slash","thrust","land"] and hero.p >= 0.42)
+	var free := s in ["idle","run","charge","block"]
+	var cancel := can_defend()
 	if request == "dash" and cancel and dash_cd <= 0:
 		hero.dir = hero.dir if axis.is_zero_approx() else axis.normalized()
 		dash_cd = dash_max
@@ -240,6 +260,7 @@ func move_hero(dt: float):
 	advance(hero,dt)
 	dash_cd = maxf(0,dash_cd-dt)
 	jump_cd = maxf(0,jump_cd-dt)
+	parry_cd = maxf(0,parry_cd-dt)
 	combo_window -= dt
 	if held and attack_time >= 0:
 		attack_time += dt
@@ -261,7 +282,14 @@ func move_hero(dt: float):
 			shake = 5.0
 		else:
 			set_state(hero,"idle")
+	if guarding or parry_time > 0:
+		if hero.state != "block" and can_defend(): set_state(hero,"block")
+	elif hero.state == "block":
+		set_state(hero,"idle")
 	match hero.state:
+		"block":
+			hero.dir = aim(460)
+			hero.pos += axis*dt*96
 		"idle","run","charge":
 			var charging := held and attack_time >= 0
 			var s := "charge" if charging else ("idle" if axis.is_zero_approx() else "run")
@@ -305,9 +333,9 @@ func strike():
 					amount = [22,24,36][hero.combo]
 		if amount: damage_enemy(e,roundi(amount*power))
 
-func damage_enemy(e: Dictionary, damage: int):
+func damage_enemy(e: Dictionary, damage: int, parried := false):
 	var boss: bool = e.kind == "boss"
-	var counter: bool = e.punish and e.state == "recover"
+	var counter: bool = parried or (e.punish and e.state == "recover")
 	if boss:
 		damage = roundi(damage*(1.22 if counter else 0.45))
 	elif counter: damage = roundi(damage*1.15)
@@ -332,7 +360,7 @@ func damage_enemy(e: Dictionary, damage: int):
 		sound.play("phase")
 		soundtrack()
 		burst(e.pos,"phase",275)
-		say("Вторая фаза  ·  За веером последует круговой удар",3)
+		say("Вторая фаза  ·  Берегись второго удара",3)
 	elif e.kind in ["guard","swift"] and e.state in ["idle","run"]:
 		set_state(e,"stun",0.14)
 		e.pos = (e.pos + hero.pos.direction_to(e.pos)*19).limit_length(RADIUS)
@@ -343,9 +371,10 @@ func burst(pos: Vector2, kind: String, radius: float = 0, dir := Vector2.ZERO):
 	if kind == "phase" or kind == "death": life = 0.8
 	fx.append({"pos":pos,"kind":kind,"life":life,"age":0.0,"radius":radius,"dir":dir})
 
-# The telegraph, damage check and dash endpoint all use this frozen attack geometry.
+# The windup facing, damage check and dash endpoint share one snapshot.
 func winding(e: Dictionary, repeat: bool = false):
 	e.repeat = repeat
+	if not repeat: e.hit_hero = false
 	e.punish = false
 	e.lock = e.pos
 	e.dir = e.pos.direction_to(hero.pos)
@@ -401,18 +430,35 @@ func resolve(e: Dictionary):
 			sound.play("counter")
 			dash_cd = maxf(0,dash_cd - 0.28)
 		return
-	hero.hp = maxi(0,hero.hp - ROLES[e.kind][3])
+	var damage: int = ROLES[e.kind][3]
+	if hero.state == "block":
+		if parry_time > 0:
+			parry_time = 0
+			damage_enemy(e,roundi(32*power),true)
+			burst(hero.pos,"parry")
+			freeze = 0.105
+			shake = 5
+			return
+		damage = roundi(damage*(1.0-BLOCK_REDUCTION))
+	else:
+		e.hit_hero = true
+	hero.hp = maxi(0,hero.hp - damage)
 	hero.iframes = 0.64
 	hero.z = 0
 	hero.flash = 1.0
 	attack_time = -1
-	set_state(hero,"stun",0.17)
-	hero.pos = (hero.pos + e.lock.direction_to(hero.pos)*26).limit_length(RADIUS)
-	sound.play("hurt")
-	shake = 7
-	freeze = 0.085
-	red = 0.48
-	burst(hero.pos,"hurt")
+	if hero.state == "block":
+		sound.play("hit")
+		shake = 3
+		freeze = 0.05
+		burst(hero.pos,"hit")
+	else:
+		set_state(hero,"stun",0.17)
+		hero.pos = (hero.pos + e.lock.direction_to(hero.pos)*26).limit_length(RADIUS)
+		sound.play("hurt")
+		shake = 7
+		freeze = 0.085
+		burst(hero.pos,"hurt")
 	if hero.hp <= 0:
 		set_state(hero,"dead",0.6)
 		finish("lost")
@@ -462,7 +508,8 @@ func move_enemy(e: Dictionary, dt: float):
 				if e.phase == 2 and not e.repeat:
 					winding(e,true)
 				else:
-					e.punish = true
+					# A counter requires avoiding or guarding every hit of the sequence.
+					e.punish = not e.hit_hero
 					e.side *= -1
 					e.step += 1
 					set_state(e,"recover",{"boss":1.11 if e.phase == 2 else 0.92,
@@ -475,7 +522,7 @@ func move_enemy(e: Dictionary, dt: float):
 		"run","idle": approach(e,dt)
 
 func separate():
-	# Never move a telegraph or a braced enemy while the player is reading it.
+	# Keep the enemy planted while the player reads its windup.
 	for e in enemies:
 		if e.hp <= 0: continue
 		if hero.state not in ["dash","jump","thrust"] and hero.hp > 0:
@@ -499,7 +546,6 @@ func simulate(dt: float):
 		return
 	elapsed += dt
 	notice -= dt
-	red = maxf(red-dt*1.7,0)
 	shake = maxf(0,shake-dt*37)
 	danger_gap -= dt
 	for i in range(fx.size()-1,-1,-1):
@@ -515,6 +561,8 @@ func simulate(dt: float):
 			else:
 				mode = "choice"
 				choice_set = [["edge","wind","spring"],["stone","storm","edge"],["wind","edge","spring"]][wave-1]
+				if choice_set[2] == "spring" and hero.hp + 12 >= hero.maxhp:
+					choice_set[2] = "storm"
 				reset_input()
 				sound.music("pause")
 				sound.play("select")
@@ -525,8 +573,11 @@ func simulate(dt: float):
 		if e.hp > 0:
 			move_enemy(e,dt)
 			if mode != "play": return
-			alive += 1
+			if e.hp > 0: alive += 1
 		else: advance(e,dt)
+	parry_time = maxf(0,parry_time-dt)
+	# Avoid an extra parry frame from rounding 0.20 - 12 * (1/60).
+	if is_zero_approx(parry_time): parry_time = 0
 	separate()
 	if alive == 0:
 		cleared = dt

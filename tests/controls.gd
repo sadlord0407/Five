@@ -35,23 +35,18 @@ func key(code: Key, down: bool):
 	root.push_input(event,true)
 
 func zones() -> bool:
-	# A circular fill with duplicate endpoints occasionally failed to
-	# triangulate, even though the polyline around it was still visible.
+	# Geometry is internal to combat. No polygons or decals preview attacks.
 	var e := {"lock":Vector2(-51.72,88.19), "reach":216.0, "width":40.0,
 		"arc":0.92, "dir":Vector2.RIGHT, "move":"ring"}
 	for kind in ["ring","line","cut"]:
 		e.move = kind
 		for degree in range(0,360,3):
 			e.dir = Vector2.from_angle(deg_to_rad(degree))
-			for fraction in [0.04,0.523,1.0]:
-				var poly: PackedVector2Array = game.zone_points(e,fraction)
-				if Geometry2D.triangulate_polygon(poly).is_empty(): return false
-			# Compare the hit rule and the visible polygon on each side of the tip.
-			var zone: PackedVector2Array = game.zone_points(e,1.0)
 			for d in [0.97,1.03]:
 				var point: Vector2 = e.lock + e.dir*e.reach*d
 				if game.in_zone(e,point) != (d < 1): return false
-				if Geometry2D.is_point_in_polygon(game.screen(point),zone) != (d < 1): return false
+				if kind=="line" and game.in_zone(e,e.lock+e.dir.orthogonal()*e.width*d)!=(d<1): return false
+				if kind=="cut" and game.in_zone(e,e.lock+e.dir.rotated(e.arc*d)*70)!=(d<1): return false
 	return true
 
 func checks():
@@ -61,8 +56,8 @@ func checks():
 	current_scene = game
 	game.set_physics_process(false)
 	await process_frame
-	check(zones(),"1080 warning fills and 720 reach boundary probes")
-	tap(640,605)
+	check(zones(),"1200 hit boundary probes")
+	tap(775,605)
 	check(game.controls.help,"Guide")
 	tap(640,500)
 	tap(640,516)
@@ -117,6 +112,35 @@ func checks():
 	key(KEY_P,false)
 	tap(640,547)
 	check(game.mode=="title","Home")
+	key(KEY_B,true)
+	key(KEY_B,false)
+	step(5)
+	key(KEY_F,true)
+	step(13)
+	check(game.wave==4 and game.guarding and game.hero.state=="block","Keyboard practice and guard")
+	key(KEY_F,false)
+	step(2)
+	check(not game.guarding and game.hero.state=="idle","Guard key up")
+	key(KEY_P,true)
+	key(KEY_P,false)
+	key(KEY_R,true)
+	key(KEY_R,false)
+	check(game.wave==4 and game.elapsed==0 and game.hero.hp==100,"Practice restart")
+	key(KEY_P,true)
+	key(KEY_P,false)
+	tap(640,547)
+	tap(505,605)
+	step(5)
+	check(game.mode=="play" and game.wave==4 and game.practice,"Practice duel")
+	touch(8,1018,470,true)
+	step(3)
+	check(game.hero.state=="block" and game.parry_time>0,"Touch parry")
+	touch(8,1018,470,false,true)
+	step(14)
+	check(game.hero.state=="idle","Guard cancel")
+	key(KEY_P,true)
+	key(KEY_P,false)
+	tap(640,547)
 	root.size = Vector2i(1600,720)
 	await process_frame
 	tap(800,516)

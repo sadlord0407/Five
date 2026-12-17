@@ -24,7 +24,7 @@ func _initialize() -> void:
 
 func display_point(pos: Vector2) -> Vector2:
 	# On the 20:9 test viewport the stick remains pinned to the left,
-	# the three action buttons shift right, and the cards stay centred.
+	# the action buttons shift right, and the cards stay centred.
 	if not OS.get_cmdline_user_args().has("--wide") or pos == STICK:
 		return pos
 	if pos in [SWORD, JUMP, DASH, Vector2(1140,48)]:
@@ -48,7 +48,7 @@ func move_stick(direction: Vector2) -> void:
 		touch(STICK, 1, true)
 	var drag := InputEventScreenDrag.new()
 	drag.index = 1
-	drag.position = STICK + direction.normalized() * 60.0
+	drag.position = STICK + direction.rotated(-stage.cam.orbit).normalized() * 60.0
 	stage._input(drag)
 
 func release_sword() -> void:
