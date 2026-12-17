@@ -190,28 +190,30 @@ class Circle:
         for i in [0,1]:
             self.x[:,i] = space(self.x[:,i],mix,2.64,True)
         save(name,self.x,level,.6,True,True,3)
-def water():
-    c = Circle(13.84)
-    t = c.t
+def breeze():
+    """Soft moving air and distant D/A/G wind bells above the sundial."""
+    period = 19.2
+    c = Circle(period)
+    tt = clock(period + .65)
+    theta = tau * tt / period
+    fade = ease(clock(.65) / .65)
+    body = .36*hush(tt,130,340) + .30*hush(tt,240,560)
     for i in [0,1]:
-        # Crossfade decorrelated rain noise into its own pre-roll to permit clean loops.
-        tt = clock(14.24)
-        r = .71*hush(tt,170,890)+.46*hush(tt,950,4400)+.41*hush(tt,4200,11500)
-        r = r*(1+.13*sin(tau*tt/6.92)+.08*sin(tau*tt/13.84))
-        fade = ease(clock(.4)/.4)
-        r[-len(fade):] = r[-len(fade):]*(1-fade)+r[:len(fade)]*fade
+        gusts = .73 + .18*sin(2*theta+.43*i) + .13*sin(3*theta-.65*i) + .07*sin(7*theta)
+        air = .22*hush(tt,320,1020) + .093*hush(tt,920,2900) + .037*hush(tt,2750,6300)
+        sails = hush(tt,550,1820) * (.025 + .09*ease(sin(5*theta+.68*i)))
+        r = (body + air)*gusts + sails
+        # Blend each channel into its own pre-roll to avoid a seam.
+        r[-len(fade):] = r[-len(fade):]*(1-fade) + r[:len(fade)]*fade
         c.x[:,i] = r[len(fade):]
-    g = clock(.126)
-    for _ in range(1300):
-        drop = hush(g,1360,11400)*exp(-g/rng.uniform(.004,.018))*env(g,.001)
-        c.add(drop,rng.uniform(0,13.84),rng.uniform(.2,1.9),rng.uniform(-1,1))
-    for _ in range(51):
-        f = rng.uniform(740,2280)
-        d = sin(phase(f*(1-.39*exp(-g/.011))))*exp(-g/.015)*env(g,.002)
-        c.add(d,rng.uniform(0,13.84),rng.uniform(.4,1.55),rng.uniform(-1,1))
-    g = clock(5)
-    c.add(hush(g,54,128)*env(g,.73,3.5),10.9,1.6,-.36)
-    c.finalize('rain',.11,.066)
+    for off,note,vol,pan in [(.98,74,.39,-.42), (4.73,69,.32,.57), (8.13,79,.25,-.18),
+                            (12.78,74,.37,.38), (16.47,69,.31,-.59)]:
+        tone = bell(hz(note),.87)
+        tone *= ease(np.arange(len(tone))/(.034*sr))
+        c.add(tone,off,vol,pan)
+        c.add(tone,off+.145,vol*.21,-pan)
+    # Preserve the resource path and import UID of the original ambience.
+    c.finalize('rain',.105,.18)
 def strings(m,d):
     f = hz(m)
     t = clock(d)
@@ -298,6 +300,13 @@ def score(name,bpm,power):
     c.finalize(name,.104,.24)
 if __name__ == '__main__':
     fx()
-    water()
+    breeze()
+    # Keep the score's original random sequence independent of changes to ambience.
+    rng.bit_generator.state = {
+        'bit_generator':'PCG64',
+        'state':{'state':155764492259886899226140142351774459283,
+                 'inc':14842611272918606591863547536148092791},
+        'has_uint32':0, 'uinteger':0
+    }
     for j,(name,bpm) in enumerate([('title',72),('battle',95),('duel',110),('fury',131)]):
         score(name,bpm,j)

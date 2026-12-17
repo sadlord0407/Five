@@ -10,7 +10,7 @@ const WAVES := [
 	[["guard", Vector2(115,-245)]],
 	[["heavy", Vector2(-26,-118)],["swift", Vector2(338,15)]],
 	[["heavy", Vector2(0,-145)],["guard", Vector2(-317,-50)],["swift", Vector2(312,-48)]],
-	[["boss", Vector2(0,-180)]]
+	[["boss", Vector2(155,-118)]]
 ]
 # Health, run speed, preferred attack distance and base damage.
 const ROLES := {
@@ -105,7 +105,7 @@ func begin(w: int = 1):
 	wave = w
 	mode = "play"
 	reset_input()
-	hero.pos = Vector2(0,216)
+	hero.pos = Vector2(-215,130) if w == 4 else Vector2(0,216)
 	hero.dir = Vector2.UP
 	hero.z = 0
 	hero.iframes = 0
@@ -332,7 +332,7 @@ func damage_enemy(e: Dictionary, damage: int):
 		sound.play("phase")
 		soundtrack()
 		burst(e.pos,"phase",275)
-		say("Вторая фаза  ·  Жди вспышки после паузы",3)
+		say("Вторая фаза  ·  За веером последует круговой удар",3)
 	elif e.kind in ["guard","swift"] and e.state in ["idle","run"]:
 		set_state(e,"stun",0.14)
 		e.pos = (e.pos + hero.pos.direction_to(e.pos)*19).limit_length(RADIUS)
@@ -481,7 +481,7 @@ func separate():
 		if hero.state not in ["dash","jump","thrust"] and hero.hp > 0:
 			var gap: Vector2 = hero.pos-e.pos
 			var length := gap.length()
-			var min_distance := 53.0 if e.kind in ["boss","heavy"] else 42.0
+			var min_distance := 96.0 if e.kind == "boss" else (64.0 if e.kind == "heavy" else 48.0)
 			if length < min_distance:
 				var push := gap.normalized() if length > 0.01 else Vector2.DOWN
 				hero.pos = (e.pos + push*min_distance).limit_length(RADIUS)

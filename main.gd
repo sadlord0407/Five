@@ -7,6 +7,7 @@ const Hud = preload("res://hud.gd")
 const MINT := Color("7ffff9")
 const WARM := Color("ffde95")
 var swords = Swords.new()
+var clockwork = preload("res://clockwork.gd").new()
 var offset := Vector2.ZERO
 var background
 var intro := []
@@ -22,8 +23,8 @@ func _ready():
 	controls.game = self
 	controls.z_index = 3
 	add_child(controls)
-	hero = fighter("hero",Vector2(-240,100))
-	var rival := fighter("boss",Vector2(279,131))
+	hero = fighter("hero",Vector2(-306,235))
+	var rival := fighter("boss",Vector2(321,274))
 	intro = [rival, hero]
 	hero.dir = Vector2(1,-0.3).normalized()
 	rival.dir = -hero.dir
@@ -31,8 +32,13 @@ func _ready():
 	resize()
 
 func resize():
-	position = (get_viewport_rect().size - Vector2(1280,720))*0.5
-	controls.extra = clampf(position.x,0,195)
+	var margin := (get_viewport_rect().size - Vector2(1280,720))*0.5
+	var zoom := 1.055
+	scale = Vector2.ONE*zoom
+	position = margin - CENTER*(zoom-1.0)
+	controls.scale = Vector2.ONE/zoom
+	controls.position = CENTER*(zoom-1.0)/zoom
+	controls.extra = clampf(margin.x,0,195)
 	controls.queue_redraw()
 
 func _notification(what):
@@ -55,6 +61,7 @@ func _physics_process(dt: float):
 	else:
 		offset = Vector2.ZERO
 	background.position = offset * 0.5
+	if background.has_method("set_eclipse"): background.set_eclipse(wave == 4 and mode != "title")
 	queue_redraw()
 	controls.queue_redraw()
 
@@ -84,14 +91,14 @@ func zone_points(e: Dictionary, k: float) -> PackedVector2Array:
 
 func telegraph(e: Dictionary):
 	var progress: float = e.p
-	var danger := Color("ff5944")
+	var danger := Color("e0371f")
 	if e.phase == 2 and not e.repeat:
 		if e.state == "hold":
 			progress = 0.62 + e.p*0.38
-			danger = Color("ff66df") if e.p < 0.65 else Color("ff4937")
+			danger = Color("ce5526") if e.p < 0.65 else Color("ff4937")
 		else:
 			progress *= 0.62
-			danger = Color("ef71ff")
+			danger = Color("ca531b")
 	if e.state == "strike": progress = 1
 	var poly := zone_points(e,1.0)
 	var strength: float = 1.0-e.p if e.state == "strike" else 1.0
@@ -99,7 +106,7 @@ func telegraph(e: Dictionary):
 	if progress > 0.005:
 		draw_colored_polygon(zone_points(e,progress),Color(danger,0.21*strength))
 	poly.append(poly[0])
-	draw_polyline(poly,Color(danger,0.20*strength),7,true)
+	draw_polyline(poly,Color(Color("8a1710"),0.60*strength),4.5,true)
 	draw_polyline(poly,Color(danger.lerp(Color.WHITE,0.48 if progress > 0.92 else 0.1),strength),2,true)
 	if progress > 0.02 and progress < 1:
 		var fill := zone_points(e,progress)
@@ -112,6 +119,7 @@ func show_fighter(f: Dictionary):
 	var is_hero: bool = f.kind == "hero"
 	var boss: bool = f.kind == "boss"
 	f.origin = feet
+	if boss: clockwork.fan(self,f,time,screen(f.lock))
 	draw_set_transform(feet)
 	swords.paint(self,f,time)
 	draw_set_transform(Vector2.ZERO)
@@ -124,25 +132,40 @@ func show_fighter(f: Dictionary):
 	if is_hero and f.state == "charge":
 		draw_arc(feet-Vector2(0,96),11,-PI/2,TAU*f.p-PI/2,28,MINT,3,true)
 	if f.state == "recover" and f.punish:
-		var y: float = 136 if boss else 116
+		var y: float = 171 if boss else 116
 		var v := feet-Vector2(0,y+sin(time*13)*3)
-		draw_polyline(PackedVector2Array([v-Vector2(10,7),v,v+Vector2(10,-7)]),MINT,4,true)
+		var indicator := PackedVector2Array([v-Vector2(11,7),v,v+Vector2(11,-7)])
+		draw_polyline(indicator,Color("164857"),9,true)
+		draw_polyline(indicator,MINT,4,true)
 
-func weather():
-	# Independent deterministic rain, with sparse ripples anchored to the stone.
-	for i in 28:
-		var t := fmod(time*1.12+i*0.037,1)
-		var pos := screen(Vector2.from_angle(i*2.389+t*0.001)*(85+i*12.3))
-		ellipse(pos,2.0+16*t,Color(0.64,0.86,1,(1-t)*0.34),1)
-	for i in 145:
-		var y := fmod(19.4*i+(392.0+i%9*32)*time,770.0)-25
-		var x := fposmod(i*643.7-y*0.18-time*6,1800)-260
-		var length := 6.0+i%8*2.0
-		draw_line(Vector2(x,y),Vector2(x-0.18*length,y+length),Color(0.61,0.84,1,0.085+0.03*(i%4)),1.1,true)
-	for i in 23:
-		var t := fmod(time*0.39+i/23.0,1)
-		var pos := Vector2((167 if i%2 else 1112)+sin(i*19+t*5)*42,480-(i%3)*115-125*t)
-		draw_circle(pos,1.6,Color(1,0.64,0.27,sin(PI*t)*0.86))
+func wind():
+	# Small sunlit flecks cross the scene. Never obscure a telegraph.
+	for i in 35:
+		var x := fposmod(174.77*i+time*(22+i%8*7),1800)-260
+		var y := fposmod(293*i+cos(time*1.2+i*4)*13-time*(18+i%8),730)-5
+		var v := Vector2(x,y)
+		var phase := sin(4*time+i)
+		var d := Vector2(1.4+2*phase,1)
+		draw_line(v-d,v+d,Color(1,0.84,0.43,0.70),1.5,true)
+
+func cast_shadow(f: Dictionary):
+	var v := screen(f.pos)
+	var boss: bool = f.kind == "boss"
+	var length := 92 if boss else 58
+	var shade := Color("48324b52")
+	var d := Vector2(0.82,0.45) if wave == 4 else Vector2(-1,0.48)
+	var w := Vector2(0,17 if boss else 10)
+	var tip := v+d*length
+	draw_colored_polygon(PackedVector2Array([v-w,v+d*15-w*1.5,tip-w,tip+d*5+w*0.5,v+w]),shade)
+	ellipse(v,45 if boss else 30,Color("3425435c"))
+	if f.kind == "hero" and f.state in ["dash","thrust"] and f.age < 0.22:
+		var axis := Vector2(f.dir.x,f.dir.y*FLAT)
+		for i in 3:
+			var start := v-axis*(i+1)*36-Vector2(0,38)
+			var ink := Color(0.06,0.59,0.68,0.41-0.10*i)
+			draw_line(start-axis*34,start+axis*9,ink,20,true)
+			draw_circle(start+axis*7-Vector2(0,15),8,ink)
+			draw_line(start,start+Vector2(0,23)-axis*27,ink,8,true)
 
 func effect(a: Dictionary):
 	var t: float = a.age/a.life
@@ -178,19 +201,22 @@ func _draw():
 	for f in group:
 		if f.state == "dead": continue
 		var feet := screen(f.pos)
-		ellipse(feet,49 if f.kind == "boss" else 34,Color(0.015,0.03,0.065,0.46))
+		cast_shadow(f)
 		if f.kind == "hero":
-			ellipse(feet,34,Color(MINT,0.15))
+			ellipse(feet,34,Color("0a728597"),4.6)
 			ellipse(feet,33,Color(MINT,0.86),1.9)
 			if f.state == "jump": ellipse(screen(f.home),jump_range,Color(MINT,0.4),2.1)
 		elif f.state in ["wind","hold","strike"]:
 			telegraph(f)
 		elif f.state == "recover" and f.punish:
-			ellipse(feet,58*(1.0-f.p*0.3),Color(MINT,0.64),2.6)
+			ellipse(feet,58*(1.0-f.p*0.3),Color("084f5f"),5.2)
+			ellipse(feet,58*(1.0-f.p*0.3),MINT,2.6)
 	for a in fx:
 		if a.kind in ["splash","dash"]: effect(a)
-	for f in group: show_fighter(f)
+	for f in group:
+		if f.kind != "hero": show_fighter(f)
+	show_fighter(hero)
 	for a in fx:
 		if a.kind not in ["splash","dash"]: effect(a)
-	weather()
+	wind()
 	if red > 0: draw_rect(Rect2(-280,-130,1840,980),Color(1,0.08,0.07,red*0.38))

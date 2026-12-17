@@ -1,5 +1,5 @@
 extends Node
-## Rain and score run independently of the combat clock. All sounds were
+## Wind bells and score run independently of the combat clock. All sounds were
 ## synthesized offline, so a phone only decodes one or two music beds at a time.
 
 const CUES := {
@@ -22,6 +22,7 @@ const CUES := {
 	"death": preload("res://sound/death.wav"),
 }
 const LOOPS := {
+	# Wind and bells retain the old ambience path and import UID.
 	"rain": preload("res://sound/rain.ogg"),
 	"title": preload("res://sound/title.ogg"),
 	"battle": preload("res://sound/battle.ogg"),

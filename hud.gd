@@ -123,7 +123,7 @@ func go_home():
 	game.fx.clear()
 	game.red = 0
 	game.sound.music("title")
-	game.hero = game.fighter("hero",Vector2(-240,100))
+	game.hero = game.fighter("hero",Vector2(-306,235))
 	game.hero.dir = Vector2(1,-0.3).normalized()
 	game.intro[1] = game.hero
 
@@ -204,8 +204,8 @@ func icon(name: String, point: Vector2, col: Color, scale_factor: float = 1.0):
 	draw_set_transform(Vector2.ZERO)
 
 func circle_button(p: Vector2, r: float, active: bool, tint: Color):
-	draw_circle(p,r+3,Color("040d1b7f"),true,-1,true)
-	draw_circle(p,r,Color("217283cb") if active else Color("192e467e"),true,-1,true)
+	draw_circle(p,r+3,Color("0e102956"),true,-1,true)
+	draw_circle(p,r,Color("217283cb") if active else Color("16354869"),true,-1,true)
 	draw_circle(p,r,tint,false,2,true)
 	draw_arc(p,r-5,PI*1.09,PI*1.75,35,Color(tint,0.53),1.5,true)
 
@@ -223,7 +223,7 @@ func controls():
 		var r: float = ACTIONS[key][1]
 		var active := captures.values().has(key)
 		var cd: float = {"dash":game.dash_cd/game.dash_max,"jump":game.jump_cd/game.MAX_JUMP,"attack":0.0}[key]
-		var color := Color("f1f4ff") if key == "attack" else ICE
+		var color := Color("fffbeb") if key == "attack" else Color("deffff")
 		circle_button(xy,r,active,Color(color,0.46 if cd > 0 else 0.85))
 		if cd > 0:
 			draw_arc(xy,r-4,-PI/2,-PI/2+TAU*(1-cd),42,color,5,true)
@@ -232,29 +232,56 @@ func controls():
 		if key == "attack" and game.attack_time >= 0:
 			draw_arc(xy,r+4,-PI/2,-PI/2+TAU*game.attack_time/game.CHARGE,40,ICE,6,true)
 
+func droplet(center: Vector2, fill: float):
+	var points := PackedVector2Array()
+	points.append(center+Vector2(0,-23))
+	for i in 21:
+		var angle := lerpf(-0.50,PI+0.50,i/20.0)
+		points.append(center+Vector2(0,4)+Vector2.from_angle(angle)*12.5)
+	draw_colored_polygon(points,Color("12324c"))
+	points.append(points[0])
+	draw_polyline(points,Color("17344a"),5.6,true)
+	draw_polyline(points,Color("fbdeb2"),2.1,true)
+	if fill > 0.001:
+		var size := 10.6*sqrt(fill)
+		var pos := center+Vector2(0,14-size)
+		draw_circle(pos,size,Color("18c4ba"),true,-1,true)
+		draw_colored_polygon(PackedVector2Array([pos+Vector2(-size*0.91,-size*0.4),
+			pos-Vector2(0,2.04*size),pos+Vector2(size*0.91,-size*0.4)]),Color("21cbbd"))
+		draw_arc(pos,size*0.74,0.55,PI,20,ICE,2.2,true)
+		draw_circle(pos-Vector2(size*0.4,size*0.34),size*0.23,Color("ccffed"))
+
 func health():
-	for i in 5:
-		var x := 52-extra+i*41
-		var amount := clampf(float(game.hero.hp)*5/game.hero.maxhp-i,0,1)
-		diamond(x,46,21,Color("081327"))
-		diamond(x,46,17,Color("47566c"))
-		if amount > 0:
-			var r := 17*sqrt(amount)
-			diamond(x,46,r,Color("f45544"))
-			draw_colored_polygon(PackedVector2Array([Vector2(x-r,46),Vector2(x,46-r),Vector2(x+r,46)]),Color("ff9880"))
-			draw_colored_polygon(PackedVector2Array([Vector2(x-r,46),Vector2(x,46+r),Vector2(x,46)]),Color("bc3044"))
-	label("%d / %d" % [game.hero.hp,game.hero.maxhp],302-extra,45,21,MIST,BOLD)
+	for i in 3:
+		droplet(Vector2(52-extra+i*38,46),clampf(float(game.hero.hp)*3/game.hero.maxhp-i,0,1))
+	label("%d / %d" % [game.hero.hp,game.hero.maxhp],204-extra,45,20,Color.WHITE,BOLD)
 	if game.wave < 4:
-		header("ВОЛНА  0%d" % game.wave,43,37,119)
+		header("ВОЛНА  0%d" % game.wave,43,33,110)
 	else:
 		var boss: Dictionary = game.enemies[0]
-		header("СЛОМАННЫЙ КЛИНОК   %s" % ("I" if boss.phase == 1 else "II"),32,29,185)
-		plaque(640,64,395,20,INK,GOLD)
-		var color := Color("ff713e") if boss.phase == 1 else Color("ea56cd")
-		draw_rect(Rect2(451,60,378.0*boss.hp/boss.maxhp,8),color)
-		for i in [1,2,3]: draw_line(Vector2(451+i*94.5,58),Vector2(451+i*94.5,70),GOLD,1.2)
+		label("СЛОМАННЫЙ КЛИНОК   %s" % ("I" if boss.phase == 1 else "II"),640,23,25,CREAM,TITLE)
+		var edge := Color("713429")
+		for w in [20,16,12]:
+			var color: Color = {20:edge,16:GOLD,12:INK}[w]
+			draw_line(Vector2(464,53),Vector2(816,53),color,w)
+		var amount: float = float(boss.hp)/boss.maxhp
+		if amount > 0:
+			draw_rect(Rect2(465,48,350*amount,10),Color("c71f35"))
+			draw_rect(Rect2(465,48,350*amount,3),Color("fe7655"))
+		for side in [1,-1]:
+			var tip := Vector2(640+side*219,53)
+			var end := Vector2(640+side*173,53)
+			var decoration := PackedVector2Array([tip,end+Vector2(0,-13),end+Vector2(0,13)])
+			draw_colored_polygon(decoration,edge)
+			decoration.append(tip)
+			draw_polyline(decoration,Color("ffcc66"),2,true)
+			diamond(end.x+side*10,53,5,CREAM)
+		draw_circle(Vector2(640,53),11,edge)
+		draw_circle(Vector2(640,53),9,GOLD,false,2.5,true)
+		diamond(640,53,5,CREAM)
 		if boss.punish and boss.state == "recover":
-			label("КОНТРАТАКА",640,99,21,ICE,BOLD)
+			plaque(640,96,203,37,Color("103142e5"),ICE)
+			label("КОНТРАТАКА",640,95,20,ICE,BOLD)
 	if game.notice > 0 and game.cleared == 0:
 		var w := TEXT.get_string_size(game.message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+58
 		plaque(640,678,w,47,Color("07152fe8"),Color("537288"))
@@ -301,8 +328,10 @@ func guide():
 func _draw():
 	# The two upper buttons and attack controls move toward the edges on wide devices.
 	var black := Color("030d1f")
-	for i in 10:
-		draw_rect(Rect2(-700,0,2700,11*(i+1)),Color(black,0.098))
+	var upper := Color(black,0.63)
+	var lower := Color(black,0.0)
+	draw_polygon(PackedVector2Array([Vector2(-700,0),Vector2(2000,0),Vector2(2000,95),Vector2(-700,95)]),
+		PackedColorArray([upper,upper,lower,lower]))
 	if game.mode == "play":
 		health()
 		controls()
@@ -311,17 +340,17 @@ func _draw():
 		for i in [-1,1]: draw_line(pos+Vector2(5*i,-10),pos+Vector2(5*i,10),MIST,5,true)
 	else:
 		var is_title: bool = game.mode == "title"
-		draw_rect(Rect2(-750,-1200,2780,3500),Color(black,0.28 if is_title else 0.75))
+		draw_rect(Rect2(-750,-1200,2780,3500),Color(black,0.41 if is_title else 0.75))
 		if help: guide()
 		elif is_title:
 			for i in 9:
 				var d := Vector2.from_angle(-PI/2+TAU*i/9)
-				diamond(640+d.x*41,126+d.y*41,5 if i==0 else 3,GOLD)
-			draw_circle(Vector2(640,126),33,Color("142b42de"),true,-1,true)
-			draw_circle(Vector2(640,126),33,GOLD,false,1.6,true)
-			icon("attack",Vector2(640,126),CREAM,0.6)
-			header("ДЕВЯТЫЙ КРУГ",241,90,344)
-			label("Три волны   ·   Один поединок",640,315,27,MIST)
+				diamond(640+d.x*41,98+d.y*41,5 if i==0 else 3,GOLD)
+			draw_circle(Vector2(640,98),33,Color("142b42de"),true,-1,true)
+			draw_circle(Vector2(640,98),33,GOLD,false,1.6,true)
+			icon("attack",Vector2(640,98),CREAM,0.6)
+			header("ДЕВЯТЫЙ КРУГ",210,84,344)
+			label("Три волны   ·   Один поединок",640,277,27,MIST)
 			option("Начать бой",516,true)
 			option("Управление",605)
 		elif game.mode == "choice": cards()
