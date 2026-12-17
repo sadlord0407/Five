@@ -4,6 +4,8 @@ extends "res://tests/replay.gd"
 var sampled := 0
 var missed := 0
 var first_duel := true
+var crossings := 0
+var duel_frames := 0
 
 func observe():
 	super.observe()
@@ -20,6 +22,16 @@ func observe():
 			if camera.is_position_behind(point) or not viewport.has_point(screen):
 				if missed == 0: push_error("Framing %s in wave %d at %.2f s: %s" % [f.kind,stage.wave,stage.elapsed,screen])
 				missed += 1
+	# Detect prolonged overlaps with the boss on the near side. This is a
+	# framing proxy based on torso centres, not a test of individual pixels.
+	if stage.wave==4 and stage.cleared<=0:
+		duel_frames+=1
+		var hero:Vector3=stage.models.hero.position
+		var boss:Vector3=stage.models.boss.position
+		var a:=camera.unproject_position(hero+Vector3.UP)
+		var b:=camera.unproject_position(boss+Vector3.UP*1.25)
+		if a.distance_to(b)<viewport.size.y*.142 and camera.to_local(hero).z<camera.to_local(boss).z:
+			crossings+=1
 	if stage.wave==4 and first_duel:
 		first_duel=false
 		var hero_x := camera.unproject_position(stage.models.hero.position).x/viewport.size.x
@@ -31,4 +43,5 @@ func observe():
 func run() -> void:
 	await super.run()
 	print("Projected ",sampled," points, outside ",missed)
-	if missed>0 or sampled<4000 or first_duel: quit(1)
+	print("Close overlap with boss in front ",crossings," / ",duel_frames)
+	if missed>0 or sampled<4000 or first_duel or duel_frames<60 or crossings>duel_frames*.04: quit(1)

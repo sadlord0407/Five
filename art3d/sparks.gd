@@ -7,7 +7,7 @@ const HOT := Color("fff1ba")
 const AQUA := Color("52edff")
 const FROST := Color("d6fdff")
 const UP := Vector3.UP
-const LIFE := 0.145
+const LIFE := 0.173
 var _mesh := ImmediateMesh.new()
 var _material := StandardMaterial3D.new()
 var _drawing := false
@@ -158,45 +158,143 @@ func _scatter(at: Vector3, t: float, phase: bool):
 		if i%4==0:
 			_mist(p,0.10,HONEY,0.43*power)
 
+# A translucent guard built in the plane of the crossed blades. Its nine
+# sweeping marks close into a single crown only on a perfectly timed block.
+func _aegis(center:Vector3, normal:Vector3, t:float, perfect:bool):
+	var side := normal.cross(UP).normalized()
+	var plane := (side*.78+_right*(.48 if side.dot(_right)>0. else -.48)).normalized()
+	var fade := 1.-smoothstep(.16,.92,t)
+	var r := (.69 if perfect else .49)*(.68+.48*ease(t,.24))
+	_mist(center,r*.93,AQUA,.35*fade)
+	for i in 3:
+		var offset := i*TAU/3.+t*1.6
+		_arc(center,plane*r,UP*r,offset,1.99,.094,AQUA,fade)
+		if perfect:
+			_arc(center,plane*r*1.18,UP*r*1.18,offset-.13,1.71,.022,HOT,fade)
+	if perfect:
+		for i in 9:
+			var a:=i*TAU/9.+.3+t*t*1.2
+			var ray := plane*cos(a)+UP*sin(a)
+			var anchor := center+ray*(r*1.17)
+			_spark(anchor,ray*(.062 if i%3 else .20),.025,HOT,fade)
+			_spark(anchor,-ray*.056,.021,AQUA,fade)
+		var flash:=1.-smoothstep(.0,.56,t)
+		_spark(center,_right*r*2.3,.011,AQUA,flash)
+		_spark(center,-_right*r*2.3,.011,AQUA,flash)
+
+func _shatter(center:Vector3, age:float):
+	var t:=age/1.90
+	var p:=clampf(age/1.35,0.,1.)
+	var peak:=smoothstep(.16,.45,p)*(1.-smoothstep(.73,1.,p))
+	var origin:=center+UP*lerpf(.50,3.44,smoothstep(.20,.89,p))
+	var front:=origin+_toward*.33
+	if peak>0.:
+		_mist(front,1.02,HONEY,.44*peak,.71)
+		_flare(front,.45,HOT,.84*peak)
+		_spark(front,_right*1.75,.012,HONEY,peak)
+		_spark(front,-_right*1.75,.012,HONEY,peak)
+	var radius:=.57+3.62*ease(t,.40)
+	var wave:=1.-smoothstep(.14,.81,t)
+	if wave>0.:
+		for i in 6:
+			var offset:=i*TAU/6.+t*.8
+			_arc(center+UP*.079,Vector3.RIGHT*radius,Vector3.BACK*radius,offset,1.,.19,HONEY,wave)
+			_arc(center+UP*.081,Vector3.RIGHT*radius*.86,Vector3.BACK*radius*.86,offset-.38,.98,.042,HOT,wave)
+	# Embers leave from the same height as the rising dissolution front.
+	# Use a deterministic path so physics interpolation needs no random state.
+	for i in 105:
+		var k:=fposmod(.618034*i+.031,1.)
+		var start:=.13+.57*k
+		var q:=clampf((t-start)/(.97-start),0.,1.)
+		if q<=0. or q>=1.: continue
+		var fade:=smoothstep(.0,.11,q)*(1.-smoothstep(.47,1.,q))
+		var phi:=i*2.39996+q*(.72+.36*cos(i))
+		var dir:=Vector3(cos(phi),0,sin(phi))
+		var drift:=.44+.86*fposmod(i*.73,1.)
+		var at:=center+dir*(.19+.91*(1.-k)+q*drift*2.14)
+		at.y=.35+3.05*k+q*(1.74*drift+.55)
+		var hue:=HONEY if i%4 else HOT
+		if i%3==0:
+			var size:=.09*(1.-q)*drift
+			var across:=_right*size*sin(i+q*8.)
+			var up:=(_up+_right*.41*cos(i))*size*1.5
+			_strip(at-up,at+up,across,-across*.15,hue,.93*fade,fade,.2)
+			_mist(at,.11,hue,.48*fade)
+		else:
+			_spark(at,(-UP-dir*.68)*(.052+.11*drift),.011*drift,hue,fade)
+		if i%12==0:
+			_flare(at,.13,HOT,fade)
+
+func _charge(hilt:Vector3,tip:Vector3,p:float):
+	var c:=hilt.lerp(tip,p)
+	_flare(c,.11+.12*p,AQUA,.6+.35*p)
+	var axis:=(tip-hilt).normalized()
+	var side:=axis.cross(UP).normalized()
+	var up:=side.cross(axis).normalized()
+	for i in 9:
+		var k:=fposmod(.19*i+p*1.1,1.)
+		var a:=2.4*i+3.*p
+		var q:=hilt.lerp(tip,k)+(side*cos(a)+up*sin(a))*.16*(1.-k)
+		_spark(q,-axis*.11,.009,AQUA,sin(PI*k)*p)
+
+# Draw a tapering ribbon between true tip positions. Interpolate the
+# crossguard and tip together so a turn doesn't flip the ribbon normal.
+func _swipe(trail:Array,hero:bool,boss:bool):
+	var color:=Color("35d8ff") if hero else HONEY
+	var edge:=FROST if hero else HOT
+	var width:=.79 if boss else (.56 if hero else .38)
+	for i in range(1,trail.size()):
+		var a:Dictionary=trail[i-1]
+		var b:Dictionary=trail[i]
+		var before:Dictionary=trail[maxi(i-2,0)]
+		var after:Dictionary=trail[mini(i+1,trail.size()-1)]
+		var previous:Vector3 = a.tip
+		var alpha:=clampf(1.-float(a.age)/LIFE,0.,1.)
+		var va:Vector3 = (a.hilt-a.tip).normalized()*width*alpha
+		var steps := 3 if a.tip.distance_squared_to(b.tip)>.19 else 1
+		for j in range(1,steps+1):
+			var f:=float(j)/steps
+			var next:Vector3=a.tip.cubic_interpolate(b.tip,before.tip,after.tip,f)
+			var grip:Vector3=a.hilt.lerp(b.hilt,f)
+			var beta:=clampf(1.-lerpf(a.age,b.age,f)/LIFE,0.,1.)
+			var vb:Vector3=(grip-next).normalized()*width*beta
+			_strip(previous,next,va,vb,color,.61*alpha,.61*beta,.0)
+			_strip(previous,next,va*.097,vb*.097,edge,.91*alpha,.91*beta,.04)
+			_strip(previous,next,-va*.14,-vb*.14,color,.32*alpha,.32*beta,.0)
+			_strip(previous+va*.41,next+vb*.41,va*.036,vb*.036,edge,.46*alpha,.46*beta,.0)
+			previous=next
+			alpha=beta
+			va=vb
+
 func _weapon(f: Dictionary, model: Node3D, dt: float):
 	var role: String = f.kind
 	var hero := role=="hero"
 	var boss := role=="boss"
-	if f.state=="dead" or not is_instance_valid(model) or not model.visible or not model.has_method("tip"):
+	if f.state=="dead" or not is_instance_valid(model) or not model.visible:
 		_trails.erase(role)
 		return
 	var tip: Vector3 = model.tip()
+	var hilt: Vector3 = model.hilt()
+	if hero and f.state=="charge" and f.p>.22: _charge(hilt,tip,smoothstep(.22,1.,f.p))
 	if not hero and f.state in ["wind","hold"] and not (f.phase==2 and f.state=="wind" and not f.repeat):
 		var remaining: float = f.duration-f.age
 		if remaining<0.2:
 			var intensity := smoothstep(0.0,0.18,0.20-remaining)
-			_flare(tip,0.16+(0.40 if boss else 0.25)*intensity,HONEY,intensity)
+			_flare(hilt.lerp(tip,.24+.76*intensity),.22+(.43 if boss else .29)*intensity,HONEY,.34+.66*intensity)
+			_mist(hilt,.32,HONEY,.54*intensity)
 	var trail: Array = _trails.get(role,[])
 	for sample in trail:
 		sample.age+=dt
 	while trail.size()>0 and trail.front().age>=LIFE:
 		trail.pop_front()
-	var attack: bool = (f.state in ["strike","slash"] and f.p<0.73) or (f.state=="thrust" and f.p<0.60)
+	var attack: bool = (f.state in ["strike","slash"] and f.p<0.79) or (f.state=="thrust" and f.p<0.60)
 	if attack and dt>0.0:
-		var axis := (model.global_position+UP*(2.3 if boss else 1.05)-tip).normalized()
-		if not trail.is_empty() and tip.distance_to(trail.back().tip)>3.0:
+		if not trail.is_empty() and tip.distance_to(trail.back().tip)>3.5:
 			trail.clear()
 		if trail.is_empty() or tip.distance_squared_to(trail.back().tip)>0.0004:
-			trail.append({"age":0.0,"tip":tip,"axis":axis})
+			trail.append({"age":0.0,"tip":tip,"hilt":hilt})
 	_trails[role] = trail
-	var color := AQUA if hero else HONEY
-	var edge := FROST if hero else HOT
-	var width := 0.68 if boss else 0.38
-	for i in range(1,trail.size()):
-		var a: Dictionary = trail[i-1]
-		var b: Dictionary = trail[i]
-		var alpha := (1.0-float(a.age)/LIFE)
-		var beta := (1.0-float(b.age)/LIFE)
-		var va: Vector3 = a.axis*width*alpha
-		var vb: Vector3 = b.axis*width*beta
-		_strip(a.tip,b.tip,va,vb,color,0.35*alpha,0.35*beta,0.0)
-		_strip(a.tip,b.tip,va*0.105,vb*0.105,edge,0.74*alpha,0.74*beta,0.0)
-		_strip(a.tip+va*0.43,b.tip+vb*0.43,va*0.04,vb*0.04,color,0.52*alpha,0.52*beta,0.0)
+	if trail.size()>1: _swipe(trail,hero,boss)
 
 func update_fx(game,dt: float):
 	if game.mode=="pause": return
@@ -225,8 +323,13 @@ func update_fx(game,dt: float):
 				_ground(p,t,event.radius/55.0 if event.kind=="land" else 0.87,event.kind=="land")
 			"phase","death":
 				_scatter(p,t,event.kind=="phase")
-			"parry":
-				_impact(p+facing*0.79+UP*1.33,t,"parry",facing)
+			"shatter":
+				_shatter(p,event.age)
+			"block","parry":
+				var normal:=Vector3(event.dir.x,0,event.dir.y).normalized()
+				var center:=p+normal*.53+UP*1.13
+				_aegis(center,normal,t,event.kind=="parry")
+				_impact(center,t,event.kind,normal)
 			"dodge":
 				_arc(p+UP*0.69,Vector3.RIGHT*0.72,Vector3.BACK*0.72,0.7+t*3.2,4.0,0.065,AQUA,1.0-t)
 			"counter","hit","hurt":

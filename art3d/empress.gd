@@ -11,11 +11,13 @@ const FIRE := Color("e52639")
 const IVORY := Color("ffedc0")
 const JEWEL := Color("86fff6")
 const SHOULDER := Vector3(.345,.59,0)
+const HILT := Vector3(.204,0.,0.)
 const TIP := Vector3(2.57,.16,0)
 
 var floating: Node3D
 var chest: Node3D
 var head: Node3D
+var scarves: Node3D
 var dress: Node3D
 var halo: Node3D
 var clocks: Array[Node3D]
@@ -25,6 +27,8 @@ var regalia: ShaderMaterial
 var silks: ShaderMaterial
 var steel: ShaderMaterial
 var clock_gold: ShaderMaterial
+var _farewell := false
+var _spin := 0.0
 var _posed := false
 var _maturity := 0.0
 var _twist := 0.0
@@ -36,6 +40,7 @@ var _bend := 0.0
 var _prep := 0.0
 var _air := 0.0
 var _hazard := 0.0
+var _release := .20
 var _sword_yaw := .24
 var _pitch := -.10
 var _wrist := Vector3(1.51,.26,-.12)
@@ -53,9 +58,12 @@ uniform float hot = 0.0;
 uniform float flash = 0.0;
 uniform float metal = 0.0;
 uniform float silk = 0.0;
-uniform vec3 veil_hero = vec3(0.);
-uniform float ratio = 1.78;
+uniform vec4 veil_hero = vec4(0.);
+uniform float dissolve = 0.0;
+varying vec3 ash;
+
 void vertex(){
+	ash = vec3(VERTEX.x, (MODEL_MATRIX*vec4(VERTEX,1.)).y, VERTEX.z);
 	float w = UV.x;
 	if (w>0.0) {
 		float a = VERTEX.z*3.2 + VERTEX.y*3.7 + VERTEX.x*3.3 + moment*3.15;
@@ -65,23 +73,39 @@ void vertex(){
 		VERTEX.y += w*(0.080*cos(a) + 0.085*sin(b) + 0.28*flare);
 		VERTEX.z += w*(0.126*cos(b) + 0.046*sin(a) + 0.47*blow);
 		float stream = smoothstep(2.5,3.0,UV2.y);
-		float rip = w*10. - moment*3.8 + VERTEX.z*2.;
+		float rip = w*10. - moment*3.6 + VERTEX.z*2.;
 		VERTEX.y += .085*stream*w*sin(rip);
 		float crest = w*w*sin(w*8.0 + VERTEX.z*1.45 - moment*2.80);
-		VERTEX.y += crest*.079;
+		VERTEX.y += crest*.11;
 		VERTEX.z += crest*.055;
 		VERTEX.z += .07*stream*w*cos(rip);
 		NORMAL = normalize(NORMAL + vec3(-.18*cos(a)-.23*stream*cos(rip),.12*sin(b),.15*cos(b))*w);
 	}
 }
 void fragment(){
-	// A small feathered opening through the robe when the player rolls behind
-	// the dancer. All overlapping layers use the same screen-space pattern.
-	if(veil_hero.z > 0.) {
-		vec2 d = (SCREEN_UV-veil_hero.xy)*vec2(ratio,0.65);
+	// Project each fragment onto a capsule at the player's actual depth.
+	// The cloth can extend 2 m in front of the boss while her pivot is still
+	// behind us. Only open the folds BETWEEN the lens and the character.
+	if(veil_hero.w > 0.) {
+		vec3 eye=(VIEW_MATRIX*vec4(veil_hero.xyz,1.)).xyz;
+		vec2 d=VERTEX.xy*eye.z/min(-.01,VERTEX.z)-eye.xy;
+		d.y=max(0.,abs(d.y)-.47);
+		float fade=(1.-smoothstep(.29,.71,length(d)))*smoothstep(-.02,.41,VERTEX.z-eye.z);
 		float threshold = fract(52.982*fract(dot(FRAGCOORD.xy,vec2(.06711,.00584))));
-		float fade = 1.-smoothstep(veil_hero.z*.67,veil_hero.z,length(d));
-		if(threshold<fade*.84) discard;
+		if(threshold<fade*.975) discard;
+	}
+	// The finishing stroke burns upwards. A static pattern is glued to
+	// each mesh, so the embers sweep along the fabric instead of flickering.
+	float embers = 0.;
+	if (dissolve > 0.) {
+		vec3 cell = floor(ash*vec3(25.,21.,27.));
+		vec3 h = fract(cell * vec3(.1031,.1030,.0973));
+		h += dot(h,h.yxz+33.33);
+		float fleck = fract((h.x+h.y)*h.z);
+		float heat = ash.y + .16*sin(ash.x*8.0+ash.z*6.5) + .09*sin(ash.z*13. + ash.y*9.) + (fleck-.5)*.47;
+		float distance_to_flame = heat + .72 - 4.97*dissolve;
+		if (distance_to_flame < 0.) discard;
+		embers = 1.-smoothstep(.04,.59,distance_to_flame);
 	}
 	vec3 c = COLOR.rgb;
 	float gilt = 0.0;
@@ -92,27 +116,29 @@ void fragment(){
 		float wave = 21.0*u+2.5*sin(v*5.6+u*2.1);
 		float ridge = pow(abs(cos(wave*.5)), 5.0);
 		float velvet = sin(wave*.48+1.25);
-		c *= .85+.215*ridge+.175*velvet;
+		c *= .89+.209*ridge+.156*velvet;
+		// Fine side-lit yarn follows the long folds on both sides.
+		NORMAL = normalize(NORMAL + vec3(.13,.044,-.09)*sin(wave));
 		c.gb += vec2(.027,.016)*ridge;
 		c.r += .046*max(0.,sin(7.*v+u*2.));
 		// The diamond-and-ray border follows every fold. Using local cloth
 		// coordinates keeps the metallic embroidery fixed to the silk.
 		if (UV2.y>.5) {
 			float fine = max(.005, min(.075,fwidth(hem)*.66));
-			float seam = abs(hem-.052);
-			float corner = abs(v-.782)+abs(hem-.104)*.69;
+			float seam = abs(hem-.044-.016*cos(28.*v));
+			float corner = abs(v-.768)+abs(hem-.075)*.69;
 			float tooth = abs(v-.664)+abs(hem-.064)*.92;
-			float dart = min(abs(corner-.039),abs(tooth-.012));
-			float width = UV2.y>2.5 ? .014 : .021;
+			float dart = min(abs(corner-.027),abs(tooth-.012));
+			float width = UV2.y>2.5 ? .012 : .017;
 			gilt = 1.-smoothstep(width-fine, width+fine,hem);
 			if(UV2.y<2.5) {
 				gilt = max(gilt,.49*(1.-smoothstep(.001,.005+fine,seam)));
 				gilt = max(gilt,(1.-smoothstep(.003,.007+fine*.36,dart))*.94);
 				gilt = max(gilt,1.-smoothstep(.006,.012+fine*.25,corner));
 				// Scattered gold sparks embroidered into the flared ends.
-				float glint = abs(fract(u*4.5+.32)-.5)*.42 + abs(v-.865-.032*sin(31.0*u))*2.8;
+				float glint = abs(fract(u*4.5+.32)-.5)*.31 + abs(v-.865-.032*sin(31.0*u))*1.82;
 				gilt = max(gilt,(1.-smoothstep(.008,.038+fine*.35, glint))*.92);
-				float border = abs(v-.941-.024*cos(TAU*u));
+				float border = abs(v-.908-.034*cos(TAU*u));
 				gilt = max(gilt,.52*(1.-smoothstep(.001,.005+min(.014,fwidth(v)),border)));
 			}
 			gilt = max(gilt,.86*(1.-smoothstep(.004,.014+min(.04,fwidth(v)*.4),1.-v)));
@@ -126,12 +152,23 @@ void fragment(){
 	ALBEDO = c;
 	ROUGHNESS = mix(.49,.27, max(metal,gild));
 	METALLIC = mix(.04,.52, max(metal,gild));
-	float edge = .05 + .235*gild + .60*UV.y + .21*gilt;
+	float edge = .066 + .26*gild + .64*UV.y + .24*gilt;
+	// Two broad reflections suggest the bright cloud bank in the polished
+	// metal, even with the mobile renderer's single environment sample.
+	vec3 reflection = reflect(-VIEW,NORMAL);
+	float streak = abs(dot(reflection,vec3(.42,.84,-.35))-.24);
+	vec3 shine = (gild+.45*metal)*vec3(1.,.76,.43)*(
+		.46*(1.-smoothstep(.006,.135,streak))+.14*(1.-smoothstep(.01,.32,streak)));
+	if (metal>.5 && ash.x>.24) {
+		float sheen = abs(ash.x-1.47-.52*sin(moment*1.75));
+		shine += vec3(1.,.67,.28)*(.19+1.41*UV.y)*(1.-smoothstep(.00,.33,sheen));
+	}
 	float sky = clamp(dot(NORMAL,vec3(-.68,.68,.26)),0.,1.);
 	float sun = sky*sky*sky;
-	vec3 warm = vec3(1.,.52,.18)*sun*(.13*silk+.28*gild+.26*metal);
-	EMISSION = warm + c*(edge + silk*.09) + vec3(1.,.58,.20)*rim*(.12+.24*silk+.16*gild)
-			+ vec3(1.,.86,.6)*(hot*(.06 + UV.y*1.55) + .54*flash);
+	vec3 warm = vec3(1.,.52,.18)*sun*(.172*silk+.35*gild+.28*metal);
+	EMISSION = warm + shine + c*(edge + silk*.117) + vec3(1.,.58,.20)*rim*(.12+.24*silk+.16*gild)
+			+ vec3(1.,.86,.6)*(hot*(.06 + UV.y*1.55) + .54*flash)
+			+ embers * vec3(1.8,.54+.48*embers,.04+.34*embers);
 }
 """
 
@@ -330,14 +367,14 @@ func _skirt_point(layer: int, panel: int,u: float,v: float) -> Vector3:
 	var back := -cos(theta)
 	var fold := sin(17*theta+v*2.2)*.061+sin(8*theta-v*2.7)*.11
 	var fullness := v*v*(1.65-.65*v)
-	var base := .218+.55*fullness+.18*sin(v*PI)
-	var extent := 1.56-.21*back+.10*sin(theta*4+.3)
+	var base := .218+.47*fullness+.15*sin(v*PI)
+	var extent := 1.26-.094*back+.11*sin(theta*4+.3)+.082*cos(theta*9.)
 	var lag := .26
 	var lift := 0.0
 	if layer==1:
 		theta += .325 + v*.39
-		base += .012+.50*fullness
-		extent *= .874+.139*sin(u*PI)-.092*absf(side)
+		base += .019+.51*fullness
+		extent *= .826+.196*sin(u*PI)-.11*absf(side)
 		fold += .13*sin(TAU*u+panel*2+v*2.6)
 		lag += .06
 		lift = (.09+.055*sin(7.3*theta+panel))*sin(PI*v)
@@ -352,8 +389,8 @@ func _skirt_point(layer: int, panel: int,u: float,v: float) -> Vector3:
 
 func _panel(loom: Form,layer: int,panel: int):
 	var shade: Color = [Color("500c29"),Color("951231")][layer]
-	var rows := 16
-	var cols := 14
+	var rows := 11
+	var cols := 10
 	for j in rows:
 		var v := j/float(rows-1)
 		for i in cols:
@@ -368,9 +405,9 @@ func _panel(loom: Form,layer: int,panel: int):
 			if i>0 and j>0: loom.panel(k-cols-1,k-cols,k,k-1,true)
 
 func _ribbon(loom: Form,seed: float,start: Vector3,end: Vector3,width: float,turbulence: float,edge: bool):
-	var cols := 9
-	for j in 41:
-		var t := j/40.0
+	var cols := 6
+	for j in 26:
+		var t := j/25.0
 		var path := start.lerp(end,t)
 		var lift := sin(PI*t)
 		path.y += turbulence*(sin(seed+TAU*t*1.57)*.20+sin(seed*.4+TAU*t*.63)*.14)*smoothstep(.0,.38,t)
@@ -380,7 +417,6 @@ func _ribbon(loom: Form,seed: float,start: Vector3,end: Vector3,width: float,tur
 		var breadth := width*(.31+.72*sin(PI*pow(t,.91)))*(1-smoothstep(.78,1.03,t))
 		for i in cols:
 			var u := i/float(cols-1)
-			if i==1: u=.032
 			var p := path+direction*breadth*(u-.5)
 			p.y += (.132+seed*.007)*sin(10*t-seed)*t*t
 			p.y += sin(TAU*u+t*9)*breadth*.163
@@ -394,24 +430,27 @@ func _ribbon(loom: Form,seed: float,start: Vector3,end: Vector3,width: float,tur
 # Large train panels drape down from the belt, catch the updraft and
 # taper to asymmetric points. The moving frame keeps each pleat continuous.
 func _train(loom: Form,start: Vector3,outgoing: Vector3,incoming: Vector3,end: Vector3,width: float,roll: float,seed: float):
-	var cols := 15
-	for j in 33:
-		var t := j/32.0
+	var cols := 11
+	for j in 24:
+		var t := j/23.0
 		var center := start.bezier_interpolate(outgoing,incoming,end,t)
 		var tangent := start.bezier_derivative(outgoing,incoming,end,t).normalized()
 		var across := tangent.cross(Vector3.FORWARD).normalized()
-		var angle := roll*t+sin(seed+4.4*t)*.34
+		var angle := roll*t+sin(seed+5.9*t)*.56
 		var lateral := across.rotated(tangent,angle)
 		var normal := lateral.cross(tangent)
-		var open := width*pow(sin(t*PI*.88),1.31)
-		var span := (.129+open)*(1.-smoothstep(.801,1.006,t))
+		var open := width*.72*pow(sin(t*PI*.89),1.17)
+		var span := (.115+open)*(1.-smoothstep(.80,1.037,t))
 		for i in cols:
 			var u := i/float(cols-1)
 			var k := loom.pos.size()
 			var ripple := sin(u*12.+seed+t*5.)*.075+sin(u*5.9-seed+t*2.)*.138
 			var ripple2 := sin(u*4.2+t*7.1+seed)*.19
 			var p := center+span*(lateral*(u-.5)+normal*ripple+tangent*t*t*ripple2)
-			var ruby := Color("ba0a2e").lerp(Color("f42b28"),.47+.43*sin(seed+3.*u))
+			# Scalloped edges split into long, uneven pennants at the tips.
+			var tear := sin(7.*u+seed) + .67*cos(14.*u-seed)
+			p += (.14*tangent*tear+.052*sin(t*12.+seed+u*4.)*lateral)*smoothstep(.74,1.,t)
+			var ruby := Color("960934").lerp(Color("f12c37"),.47+.43*sin(seed+3.*u))
 			var c := ruby*(.87+.12*cos(u*9.-t*1.7)+.12*sin(t*7.+seed))
 			c.a=1.0
 			loom.weave.append(Vector2(u,2))
@@ -423,26 +462,28 @@ func _couture():
 	for layer in 2:
 		for panel in 9: _panel(skirt,layer,panel)
 	# The near side sweeps to the left of the blade, the far side trails in the wind.
-	_train(skirt,Vector3(.04,0,-.17),Vector3(.16,-.64,-.33),Vector3(.67,-.95,-1.20),Vector3(.61,-1.94,-.83),.74,.81,2.58)
-	_train(skirt,Vector3(.17,0,-.094),Vector3(.41,-.99,-.54),Vector3(1.80,-.22,-.27),Vector3(1.84,-1.12,-.23),.90,1.3,.24)
-	_train(skirt,Vector3(.19,0,-.07),Vector3(.67,-1.65,-.18),Vector3(1.55,-.25,-.41),Vector3(1.63,-1.48,-.16),1.21,-.82,2.35)
-	_train(skirt,Vector3(.15,0,.08),Vector3(.62,-1.03,.18),Vector3(1.52,-.35,.04),Vector3(1.66,-1.21,.32),1.04,1.46,-.18)
-	_train(skirt,Vector3(-.06,0,-.16),Vector3(-.20,-1.60,-.44),Vector3(-1.87,-.41,-.47),Vector3(-2.34,-1.61,-.12),1.06,1.23,1.49)
-	_train(skirt,Vector3(-.14,0,-.123),Vector3(-.59,-.87,-.11),Vector3(-2.20,-.44,.11),Vector3(-2.45,-1.67,.29),1.11,-.61,3.18)
-	_train(skirt,Vector3(-.19,0,-.033),Vector3(-.52,-.87,.16),Vector3(-2.64,-.28,.64),Vector3(-2.72,-1.49,.75),.88,.96,.37)
-	_train(skirt,Vector3(-.12,0,.13),Vector3(-.39,-1.37,.57),Vector3(-2.27,-.26,.99),Vector3(-2.41,-1.57,1.02),1.18,-1.32,.94)
-	_train(skirt,Vector3(.06,0,.17),Vector3(.25,-1.07,1.20),Vector3(-1.49,-.51,1.54),Vector3(-1.54,-1.56,1.23),1.28,1.1,2.17)
-	_train(skirt,Vector3(.02,0,-.165),Vector3(-.44,-1.05,-1.17),Vector3(-1.68,-.98,-.26),Vector3(-1.97,-1.72,.16),.78,-.82,.27)
-	# Tattered streamers at the hips carry the gust beyond the broad train.
-	_ribbon(skirt,.53,Vector3(-.21,-.19,.04),Vector3(-2.99,-.71,.21),.211,.54,true)
-	_ribbon(skirt,1.98,Vector3(-.13,-.39,.12),Vector3(-2.78,-1.61,.81),.174,.92,true)
-	_ribbon(skirt,2.6,Vector3(.18,-.21,.045),Vector3(1.80,-.93,.12),.27,.95,true)
-	_ribbon(skirt,2.1,Vector3(.24,-.24,.02),Vector3(1.94,-.84,.35),.083,.93,false)
+	_train(skirt,Vector3(.04,0,-.17),Vector3(.16,-.64,-.33),Vector3(.67,-.95,-1.20),Vector3(.57,-1.98,-.83),.78,.81,2.58)
+	_train(skirt,Vector3(.17,0,-.094),Vector3(.41,-.99,-.54),Vector3(1.74,-.10,-.38),Vector3(1.94,-1.13,-.23),.90,1.30,.24)
+	_train(skirt,Vector3(.19,0,-.07),Vector3(.67,-1.65,-.18),Vector3(1.55,-.18,-.41),Vector3(1.63,-1.44,-.16),1.08,-.82,2.35)
+	_train(skirt,Vector3(.15,0,.08),Vector3(.62,-.85,.18),Vector3(1.35,-.12,.04),Vector3(1.75,-.92,.32),.91,1.46,-.18)
+	_train(skirt,Vector3(-.06,0,-.16),Vector3(-.20,-1.60,-.44),Vector3(-1.93,-.41,-.47),Vector3(-2.34,-1.61,-.12),1.06,1.23,1.49)
+	_train(skirt,Vector3(-.14,0,-.123),Vector3(-.59,-.87,-.11),Vector3(-2.24,-.38,.11),Vector3(-2.59,-1.83,.29),1.12,-.61,3.18)
+	_train(skirt,Vector3(-.19,0,-.033),Vector3(-.52,-.78,.16),Vector3(-2.55,.12,.64),Vector3(-2.99,-1.21,.75),.79,.96,.37)
+	_train(skirt,Vector3(-.12,0,.13),Vector3(-.39,-1.37,.57),Vector3(-2.39,-.35,.99),Vector3(-2.89,-1.64,1.02),1.18,-1.32,.94)
+	_train(skirt,Vector3(.06,0,.17),Vector3(.25,-1.07,1.20),Vector3(-1.49,-.51,1.54),Vector3(-1.65,-1.47,1.23),1.28,1.1,2.17)
+	_train(skirt,Vector3(.02,0,-.165),Vector3(-.44,-1.75,-1.19),Vector3(-1.68,-.88,-.57),Vector3(-2.03,-1.87,-.06),.94,-.82,.27)
+	# Torn pennants rise above the heavy panels, following the same gust.
+	_ribbon(skirt,.53,Vector3(-.21,-.19,.04),Vector3(-3.21,-.26,.21),.203,.82,true)
+	_ribbon(skirt,.82,Vector3(-.23,-.18,.09),Vector3(-3.01,-.36,.30),.111,.78,false)
+	_ribbon(skirt,1.98,Vector3(-.13,-.39,.12),Vector3(-3.08,-1.56,.71),.145,1.03,true)
+	_ribbon(skirt,2.6,Vector3(.18,-.21,.045),Vector3(1.85,-.82,.12),.18,.75,true)
+	_ribbon(skirt,2.1,Vector3(.24,-.24,.02),Vector3(2.12,-1.11,.13),.082,.85,false)
+	_ribbon(skirt,4.23,Vector3(-.21,-.16,-.04),Vector3(-2.23,-1.70,-.56),.096,.86,true)
 	skirt.mount(dress,silks,"SilkAndBrocade")
 	var veil := Form.new()
 	for i in 4:
-		_ribbon(veil,i*1.92,Vector3(.04,.031,.097),Vector3(-1.26-i*.41,-.17-.144*i,.68+i*.212),.121+i*.011,.52+i*.023,i==2)
-	veil.mount(head,silks,"VotiveScarves")
+		_ribbon(veil,i*1.92,Vector3(.04,.031,.097),Vector3(-1.18-i*.51,-.27-.132*i,.64+i*.188),.083+i*.013,.41+i*.023,i==2)
+	scarves = veil.mount(floating,silks,"VotiveScarves")
 
 func _orrery():
 	var rim := Form.new()
@@ -530,8 +571,8 @@ func _sabre():
 	b.oval(Vector3(.204,0,0),Vector3(.103,.113,.081),BRONZE)
 	b.oval(Vector3(.204,.0,-.061),Vector3(.067,.082,.036),GOLD)
 	b.oval(Vector3(.204,.0,-.087),Vector3(.041,.056,.028),JEWEL,12,.63)
-	var profiles := [-1.,-.94,-.81,-.70,-.51,.24,.53,.62,.79,.92,1.]
-	var palette := [IVORY,PALE,GOLD,BRONZE,Color("583128"),Color("371c24"),BRONZE,GOLD,INK,GOLD,PALE]
+	var profiles := [-1.,-.90,-.74,-.64,-.51,.24,.53,.62,.79,.92,1.]
+	var palette := [IVORY,PALE,GOLD,BRONZE,Color("96532b"),Color("532837"),BRONZE,GOLD,INK,GOLD,PALE]
 	for s in [-1,1]:
 		var inlay := []
 		var filigree := []
@@ -539,7 +580,7 @@ func _sabre():
 			var t := i/46.0
 			var x := lerpf(.233,TIP.x,t)
 			var y := -.31*sin(PI*t)+.16*pow(t,5)
-			var w := (.068+.079*sin(t*PI*.68))*(1.0-pow(t,7.0))
+			var w := (.072+.083*sin(t*PI*.68))*(1.0-pow(t,7.0))
 			inlay.append(Vector3(x,y+w*(.18+.25*sin(22*t)),s*.054*(1-t*t)))
 			filigree.append(Vector3(x,y+w*(-.05+.2*sin(32*t-.2)),s*.054*(1-t*t)))
 			for j in profiles.size():
@@ -553,6 +594,9 @@ func _sabre():
 		b.line(inlay,.008,GOLD,.41)
 		b.line(filigree,.006,PALE,.28)
 	sabre=b.mount(chest,steel,"HourOfReckoning")
+
+func hilt() -> Vector3:
+	return sabre.to_global(HILT) if sabre else global_position
 
 func tip() -> Vector3:
 	return sabre.to_global(TIP) if sabre else global_position
@@ -576,6 +620,12 @@ func _conduct(index: int,target: Vector3,guide: Vector3) -> Vector3:
 	hand.basis=Basis(Quaternion(Vector3.UP,(at-pivot).normalized()))
 	return at
 
+func reset_motion():
+	# Snap the next pose to its input when cutting to a new fight or title.
+	_posed = false
+	_spin = 0.0
+	_release = .20
+
 func pose(f: Dictionary,t: float,dt: float):
 	# Freeze the skeleton and all motion layers exactly on the impact frame.
 	if dt<=0.0 and _posed: return
@@ -583,7 +633,15 @@ func pose(f: Dictionary,t: float,dt: float):
 	var p: float = f.p
 	var move: String = f.move
 	var late: bool = f.phase==2
-	var dying := smoothstep(0.,1.,p) if s=="dead" else 0.0
+	var dying := p if s=="dead" else 0.0
+	var arch := smoothstep(.0,.23,dying)*(1.-smoothstep(.26,.58,dying))
+	var collapse := smoothstep(.25,.77,dying)
+	var fracture := smoothstep(.11,.85,dying)
+	if _farewell or s=="dead":
+		_farewell = s=="dead"
+		for surface in [regalia,steel,silks]:
+			surface.set_shader_parameter("dissolve",dying)
+		clock_gold.set_shader_parameter("dissolve",1.38*dying)
 	var shift := sin(p*PI) if s=="phase" else 0.0
 	var winding := smoothstep(.0,.88,p) if s=="wind" else (1.0 if s=="hold" else 0.0)
 	var peak := 0.0
@@ -613,23 +671,28 @@ func pose(f: Dictionary,t: float,dt: float):
 	_impact=lerpf(_impact,f.flash,speed)
 	var tilt := .022*sin(2.20*t)+.017*sin(1.38*t+.72)
 	var heave := .051*sin(2.18*t) + .016*sin(4.36*t+.36)+.11*_prep + .28*shift - .19*_bend
-	floating.position = Vector3(.031*sin(1.88*t+.3),2.10+heave-1.94*dying,
+	floating.position = Vector3(.05*sin(1.88*t+.3)+.068*_prep-.124*_swing,2.10+heave+.24*arch-.17*collapse,
 		.029*sin(2.18*t+.98)+.149*_impact-.179*_swing)
-	floating.scale = Vector3.ONE*(1.0-.93*dying)
 	dress.rotation.y = .081*sin(t*1.62)+.034*sin(3.13*t+.67)+_twist
 	dress.rotation.x = -.035*cos(t*2.31)-.126*_flow
 	dress.rotation.z = .035*sin(t*1.91+.68)-.12*(_twist-_tail)
 	# The ring cut is a full spin. Wrap at the end of the stroke, when
 	# orientation is identical to the start.
-	var whirl := TAU*smoothstep(0.,.997,p) if move=="ring" and s=="strike" else 0.0
-	floating.rotation.y=whirl
-	chest.rotation = Vector3(-.076-.53*_bend-.13*_air-.18*_swing+tilt+.16*shift+.11*_impact,
-		-.18*_prep+.24*_swing+.055*sin(t*1.33),.045*sin(2.1*t)+.072*_prep-.094*_swing)
-	head.rotation=Vector3(-.11+.19*_prep-.27*_bend-.044*sin(2.6*t),-.71*chest.rotation.y,.044*sin(t*1.74))
-	var wrist := Vector3(1.49,.32+.053*sin(t*2.2-.6),-.15+.064*cos(1.47*t))
-	var palm := Vector3(-1.451,.757+.076*cos(2.25*t+.3),-.10+.074*sin(1.87*t+.6))
-	var yaw := .277+.046*sin(t*1.74)
-	var angle := -.085+.048*sin(t*2.05)
+	if s=="strike" and move=="ring":
+		_spin = TAU*(.44*smoothstep(0.,.997,p)+.56*p)
+	else:
+		_spin = lerpf(wrapf(_spin,-PI,PI),0.,speed)
+	floating.rotation.y = _spin-.29*collapse
+	chest.rotation = Vector3(-.076-.53*_bend-.13*_air-.18*_swing+tilt+.16*shift+.11*_impact+.49*arch-.70*collapse,
+		.034-.20*_prep+.29*_swing+.069*sin(t*1.33),.045*sin(2.1*t)+.072*_prep-.094*_swing)
+	head.rotation=Vector3(-.11+.19*_prep-.27*_bend-.044*sin(2.6*t)+.67*arch-.27*collapse,-.71*chest.rotation.y,.044*sin(t*1.74))
+	# Loose scarves trail the posture without copying every nod.
+	scarves.position = chest.transform*head.position
+	scarves.rotation = Vector3(.18*chest.rotation.x-.046*_flow,.52*_tail,.034*sin(t*1.86)-.09*_swing)
+	var wrist := Vector3(1.464,.305+.073*sin(t*2.2-.6),-.205+.089*cos(1.47*t))
+	var palm := Vector3(-1.49+.032*sin(t*1.83),.78+.069*cos(2.25*t+.3),-.16+.103*sin(1.87*t+.6))
+	var yaw := .46+.078*sin(t*1.74)
+	var angle := -.083+.063*sin(t*2.05)
 	if s=="wind" or s=="hold" or s=="strike":
 		var k := 1.0 if s=="strike" else winding
 		var extend := sin(stroke*PI)
@@ -664,49 +727,60 @@ func pose(f: Dictionary,t: float,dt: float):
 		wrist=wrist.lerp(Vector3(1.18,1.22,-.22),shift)
 		palm=palm.lerp(Vector3(-1.18,1.22,-.22),shift)
 		angle=lerpf(angle,.79,shift)
-	# The blade spends the first few frames of recovery losing momentum.
-	# Start the return gently, especially after the long forward thrust.
-	var smoothing := rush if s=="strike" else speed
-	if s=="recover":
-		smoothing *= .19+.81*smoothstep(.0,.16,p)
+	if s=="dead":
+		wrist = wrist.lerp(Vector3(1.42,.86,.29),arch).lerp(Vector3(.68,-.56,-.36),collapse)
+		palm = palm.lerp(Vector3(-1.34,1.14,.15),arch).lerp(Vector3(-.73,-.49,-.28),collapse)
+		angle = -.15-.96*collapse
+		yaw = .05+collapse*.14
+	# Ease out of the strike even when a second swing or parry interrupts
+	# the recovery. Both hands decelerate through the turn.
+	_release = 0. if s=="strike" else minf(.20,_release+dt)
+	var coast := .057+.943*smoothstep(.0,.164,_release)
+	var smoothing := rush if s=="strike" else speed*coast
 	_wrist=_wrist.lerp(wrist,smoothing)
-	_palm=_palm.lerp(palm,speed)
+	_palm=_palm.lerp(palm,speed*(1. if s=="strike" else coast))
 	_sword_yaw=lerpf(_sword_yaw,yaw,smoothing)
 	_pitch=lerpf(_pitch,angle,smoothing)
-	var grip := _conduct(0,_wrist,Vector3(.28,-.70,1))
-	_conduct(1,_palm,Vector3(-.15,-.82,.51))
+	var grip := _conduct(0,_wrist,Vector3(.28,-.45,1))
+	_conduct(1,_palm,Vector3(-.15,-.99,.35))
 	sabre.position=grip
 	sabre.rotation=Vector3(tilt*2.5+.097*sin(1.84*t-.77)+.24*_swing,_sword_yaw,_pitch)
 	var fingers: Node3D = joints[1][2]
-	fingers.rotate_object_local(Vector3.BACK,.17+.10*sin(1.76*t)+.2*_prep)
-	fingers.rotate_object_local(Vector3.UP,-.38+.12*cos(2.2*t))
+	fingers.rotate_object_local(Vector3.BACK,.087+.14*sin(1.76*t)+.26*_prep)
+	fingers.rotate_object_local(Vector3.UP,-.31+.21*cos(2.2*t))
 	joints[0][2].basis=sabre.basis
-	halo.position.y=.765-.21*_bend+.048*sin(1.84*t)+.09*_tail
+	halo.position.y=.814-.21*_bend+.048*sin(1.84*t)+.09*_tail
 	halo.rotation=Vector3(-.12-.28*_bend+.044*sin(t*1.76),-.17*_tail,.049*cos(t*.96)+.071*_tail)
 	for i in clocks.size():
 		var blade := clocks[i]
-		var a := (i-4)*(.394-.049*_prep)
-		var distance := .816+.021*sin(t*3.+i*.77)+.089*_prep+.18*shift
+		var a := (i-4)*(.345-.031*_prep)+.026*sin(t*1.9+i*.43)
+		var distance := .836+.031*sin(t*3.+i*.77)+.089*_prep+.18*shift
 		blade.position=Vector3(sin(a)*distance,cos(a)*distance,-.28*_hazard)
 		blade.rotation=Vector3(-.93*_hazard-.11*_prep,0,-a)
-		blade.scale.y = (.79+.19*_maturity)+.14*_prep+.16*shift+.04*cos(t*2.9+i)
+		var length := (.79+.19*_maturity)+.14*_prep+.16*shift+.04*cos(t*2.9+i)
+		blade.scale = Vector3(1.,length,1.)
+		# The rail and the nine clock hands separate at death. Reuse the
+		# existing meshes so the finish needs no particle simulation or draws.
+		if dying>0.:
+			var flight := smoothstep(.115+.018*(i%4),.78,dying)
+			var scatter := sin(float(i)*14.02)
+			blade.position += flight*Vector3(1.75*sin(a),1.0+scatter*.38,scatter*1.7)
+			blade.rotation.x += flight*(1.41+scatter*2.8)
+			blade.rotation.z += flight*(scatter*5.03)
+			blade.scale *= 1.-.99*smoothstep(.41+.026*(i%4),.80,dying)
 	silks.set_shader_parameter("moment",t)
-	silks.set_shader_parameter("flare",.47*_prep+.74*_swing+.92*shift)
+	silks.set_shader_parameter("flare",.47*_prep+.74*_swing+.92*shift+.8*arch+.48*fracture)
 	silks.set_shader_parameter("blow",_flow)
+	steel.set_shader_parameter("moment",t)
 	steel.set_shader_parameter("hot",.96*_hazard+.45*shift)
-	clock_gold.set_shader_parameter("hot",.74*_hazard+.39*shift+(.13*_maturity))
+	clock_gold.set_shader_parameter("hot",.74*_hazard+.39*shift+(.13*_maturity)+.96*fracture)
 	regalia.set_shader_parameter("flash",f.flash)
 	silks.set_shader_parameter("flash",f.flash*.54)
 
 func reveal(cam: Camera3D, player: Node3D):
-	var p := player.position+Vector3.UP*.97
-	var viewport_size := get_viewport().get_visible_rect().size
-	var center := cam.unproject_position(p)/viewport_size
+	var p := player.position+Vector3.UP*.91
 	var relative := cam.to_local(position)-cam.to_local(player.position)
-	var near_side := smoothstep(.0,1.15,relative.z)
-	var height := 1.22/maxf(1,-cam.to_local(p).z)
-	var span := height*near_side
-	if absf(relative.x)>3.5: span=0.
+	var nearby := relative.z > -2.65 and absf(relative.x) < 3.85
+	var aperture := Vector4(p.x,p.y,p.z,1. if nearby else 0.)
 	for surface in [silks,regalia,steel,clock_gold]:
-		surface.set_shader_parameter("veil_hero",Vector3(center.x,center.y,span))
-		surface.set_shader_parameter("ratio",viewport_size.aspect())
+		surface.set_shader_parameter("veil_hero",aperture)

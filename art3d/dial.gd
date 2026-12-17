@@ -85,6 +85,7 @@ func setup() -> void:
 	dial.mesh = _mesh
 	dial.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(dial)
+	add_child(preload("res://art3d/dial_horizon.gd").new().make(grain))
 
 func _axis(angle: float) -> Vector3:
 	return Vector3(sin(angle),0,-cos(angle))

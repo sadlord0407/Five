@@ -31,22 +31,28 @@ vec3 fold(vec2 uv) {
 	if (!mantle) {
 		z*=heavy ? 0.68 : 0.71;
 	} else {
-		// The high left edge twists the embroidered surface towards the camera.
-		// Keep tension across the centre of the embroidered panel. Most
-		// motion stays at the hems, so the compass does not collapse in a fold.
-		float panel=1.0-smoothstep(0.11,0.375,length(vec2(x*0.5,t-0.49)));
-		y -= x*u*0.345;
-		y += 0.217*u*u;
-		y -= panel*(u*(0.12*ripple+0.035*gust)+ridge*(0.49+u*1.5));
-		y += 0.058*u*gust*(1.0-panel);
-		z -= 0.128*u*u;
-		z -= x*u*0.161;
-		z += 0.029*panel-0.68*panel*ridge;
-		w -= 0.088*u*panel;
+		// A taut diamond of cloth stretches between both clasps. Folds
+		// originate at the shoulders and travel out along the cut edges.
+		float shoulder=smoothstep(0.01,0.53,t);
+		float tips=smoothstep(0.57,0.965,t);
+		float side=abs(x);
+		float edge=smoothstep(0.30,0.94,side);
+		float a=sin(11.3*x-2.8*t+gust*0.58);
+		float fold_ridge=(a+0.42*sin(21.4*x+2.8*t+0.57*gust));
+		float turn=0.65*shoulder+0.08*tips;
+		float width=mix(0.229,0.65,smoothstep(-0.02,0.79,t));
+		w=width*x*cos(turn)-u*(0.275-u*sweep*0.65);
+		y=0.581-u*(0.66-speed*0.346)-x*width*sin(turn);
+		y+=0.07*sin(t*5.6)+0.093*t*gust+0.21*tips*ripple;
+		y+=0.074*fold_ridge*(0.64*edge+tips+0.26*(1.0-shoulder));
+		y+=x*x*0.077*t;
+		z=0.136+u*mix(1.32,1.51,speed)-0.13*x*shoulder;
+		z+=0.034*fold_ridge*(edge+tips+0.42*(1.0-shoulder));
+		z-=0.049*x*x*(1.0-shoulder);
 		if (lining) {
-			w = w*0.70-0.08-u*0.174;
-			y -= 0.03+u*(0.187+0.052*gust);
-			z += -0.033+u*0.063;
+			w=w*0.71-0.067-u*0.154;
+			y-=0.043+u*(0.24+0.047*gust);
+			z+=-0.046+u*0.06;
 		}
 	}
 	return vec3(w,y,z);
@@ -66,7 +72,7 @@ float star(vec2 q, float d) {
 }
 
 float stitch(float d,float width) {
-	float aa=min(0.012,0.66*fwidth(d));
+	float aa=clamp(0.61*fwidth(d),0.0001,0.012);
 	return 1.0-smoothstep(width-aa,width+aa+0.0001,abs(d));
 }
 
@@ -81,18 +87,18 @@ void fragment() {
 	cloth*=1.0-t*0.37;
 	if (lining) cloth*=0.54;
 	float fringe=min(min(p.x,1.0-p.x),1.0-p.y);
-	float gilt=stitch(fringe-0.026,0.007);
-	gilt=max(gilt,stitch(fringe-0.013,0.002));
+	float gilt=stitch(fringe-0.026,0.0052);
+	gilt=max(gilt,stitch(fringe-0.013,0.0018));
 	float hem=abs(x)-0.88-0.041*sin(t*19.0);
 	gilt=max(gilt,stitch(hem,0.003));
 	float shine=0.0;
 	if (mantle && !lining) {
 		// Foreshorten and rotate the woven emblem to follow the grain.
-		vec2 fabric=p-vec2(0.529,0.485);
-		vec2 q=vec2(0.72*fabric.x-1.11*fabric.y,0.78*fabric.x+0.51*fabric.y);
-		float compass=star(q,0.174);
+		vec2 fabric=p-vec2(0.577,0.457);
+		vec2 q=vec2(0.54*fabric.x-1.29*fabric.y,0.88*fabric.x+0.52*fabric.y);
+		float compass=star(q,0.228);
 		vec2 r=vec2(q.x+q.y,q.x-q.y)*0.7071;
-		float ray=star(r,0.105);
+		float ray=star(r,0.115);
 		float print_d=min(compass,ray);
 		float star_line=1.0-smoothstep(0.895,1.045,print_d);
 		gilt=max(gilt,star_line);
@@ -113,9 +119,11 @@ void fragment() {
 		float bead=star(vec2(fract((t+0.01)*6.0)-0.5,hem*3.0),0.127);
 		gilt=max(gilt,1.0-smoothstep(0.93,1.1,bead));
 	}
-	vec3 gold=mix(vec3(0.922,0.601,0.21),vec3(1.0,0.93,0.64),shine);
+	vec3 gold=mix(vec3(0.932,0.669,0.35),vec3(1.0,0.93,0.64),shine);
 	ALBEDO=mix(cloth,gold,gilt);
 	ROUGHNESS=mix(0.57,0.34,gilt);
 	METALLIC=gilt*0.28;
-	EMISSION=ALBEDO*(0.083+gilt*0.39)+vec3(1.0,0.87,0.59)*flash;
+	float velvet=pow(1.0-clamp(dot(normalize(VIEW),NORMAL),0.0,1.0),3.0);
+	vec3 sheen=vec3(0.16,0.18,0.32)*velvet;
+	EMISSION=ALBEDO*(0.105+gilt*0.405)+sheen+vec3(1.0,0.87,0.59)*flash;
 }

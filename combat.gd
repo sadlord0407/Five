@@ -7,6 +7,8 @@ const CHARGE := 0.30
 const PARRY_WINDOW := 0.20
 const PARRY_COOLDOWN := 0.45
 const BLOCK_REDUCTION := 0.65
+const SHATTER_TIME := 1.35
+const FINALE_TIME := 1.90
 const WAVES := [
 	[["guard", Vector2(115,-245)]],
 	[["heavy", Vector2(-26,-118)],["swift", Vector2(338,15)]],
@@ -341,7 +343,7 @@ func damage_enemy(e: Dictionary, damage: int, parried := false):
 	elif counter: damage = roundi(damage*1.15)
 	if counter:
 		counter_count += 1
-		sound.play("counter")
+		sound.play("parry" if parried else "counter")
 	else: sound.play("hit")
 	e.hp = maxi(0,e.hp - damage)
 	e.flash = 1.0
@@ -350,9 +352,14 @@ func damage_enemy(e: Dictionary, damage: int, parried := false):
 	burst(e.pos,"counter" if counter else "hit")
 	if e.hp <= 0:
 		kill_count += 1
-		set_state(e,"dead",0.48)
-		sound.play("death")
-		burst(e.pos,"death")
+		set_state(e,"dead",SHATTER_TIME if boss else 0.48)
+		if boss:
+			freeze = 0.13
+			sound.play("shatter")
+			burst(e.pos,"shatter")
+		else:
+			sound.play("death")
+			burst(e.pos,"death")
 	elif boss and e.phase == 1 and e.hp <= e.maxhp*0.5:
 		e.phase = 2
 		e.step = 0
@@ -367,7 +374,9 @@ func damage_enemy(e: Dictionary, damage: int, parried := false):
 
 func burst(pos: Vector2, kind: String, radius: float = 0, dir := Vector2.ZERO):
 	var life := 0.34
-	if kind == "dash": life = 0.16
+	if kind == "dash": life = 0.19
+	if kind == "shatter": life = FINALE_TIME
+	if kind == "parry": life = 0.46
 	if kind == "phase" or kind == "death": life = 0.8
 	fx.append({"pos":pos,"kind":kind,"life":life,"age":0.0,"radius":radius,"dir":dir})
 
@@ -435,8 +444,8 @@ func resolve(e: Dictionary):
 		if parry_time > 0:
 			parry_time = 0
 			damage_enemy(e,roundi(32*power),true)
-			burst(hero.pos,"parry")
-			freeze = 0.105
+			burst(hero.pos,"parry",0,hero.dir)
+			freeze = maxf(0.105,freeze)
 			shake = 5
 			return
 		damage = roundi(damage*(1.0-BLOCK_REDUCTION))
@@ -448,10 +457,10 @@ func resolve(e: Dictionary):
 	hero.flash = 1.0
 	attack_time = -1
 	if hero.state == "block":
-		sound.play("hit")
+		sound.play("block")
 		shake = 3
 		freeze = 0.05
-		burst(hero.pos,"hit")
+		burst(hero.pos,"block",0,hero.dir)
 	else:
 		set_state(hero,"stun",0.17)
 		hero.pos = (hero.pos + e.lock.direction_to(hero.pos)*26).limit_length(RADIUS)
@@ -556,7 +565,7 @@ func simulate(dt: float):
 		for e in enemies: advance(e,dt)
 		advance(hero,dt)
 		if hero.p >= 1 and hero.duration > 0: set_state(hero,"idle")
-		if cleared >= 0.82:
+		if cleared >= (FINALE_TIME if wave == 4 else 0.82):
 			if wave == 4: finish("won")
 			else:
 				mode = "choice"

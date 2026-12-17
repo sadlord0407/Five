@@ -114,7 +114,7 @@ func _pose_actor(rig, f:Dictionary, cut:bool, dt:float):
 		motion[f.kind] = {"last":target,"spin":0.}
 		rig.position=target
 		rig.rotation.y=yaw
-		if f.kind!="boss": rig.reset_motion()
+		rig.reset_motion()
 	var m:Dictionary = motion[f.kind]
 	# The simulation reacts immediately. Only the visible body banks and
 	# catches up to knockback. Dash and sword impacts keep a tighter leash.
@@ -133,7 +133,13 @@ func _pose_actor(rig, f:Dictionary, cut:bool, dt:float):
 	if f.kind!="boss":
 		rig.travel(rig.basis.inverse()*(target-m.last),m.spin,dt)
 	m.last=target
-	rig.pose(f,pose_clock,dt)
+	if f.kind=="hero":
+		var foot := int(rig.foot_cycle >= PI)
+		rig.pose(f,pose_clock,dt,cleared if wave==4 and mode=="play" else 0.)
+		if mode=="play" and f.state in ["run","charge","block"] and foot != int(rig.foot_cycle >= PI):
+			sound.play("foot")
+	else:
+		rig.pose(f,pose_clock,dt)
 
 func refresh(dt:float, hit_stop:=false):
 	if not hit_stop: pose_clock+=dt
@@ -143,14 +149,15 @@ func refresh(dt:float, hit_stop:=false):
 	var rivals:Array = [intro[1]] if front else enemies
 	if take!=last_set:
 		for key in models: models[key].visible=false
-	cam.follow(player,rivals,take,dt,0.0 if front else shake,view_time)
+	var finale := cleared if take==4 else 0.0
+	cam.follow(player,rivals,take,dt,0.0 if front else shake,view_time,finale,fx if not front else [])
 	for f in rivals+[player]:
 		var rig = models[f.kind]
 		rig.visible = not (f.state=="dead" and f.p>=1.)
 		if not rig.visible: continue
 		if not hit_stop or take!=last_set: _pose_actor(rig,f,take!=last_set,dt)
 	if models.boss.visible: models.boss.reveal(cam,models.hero)
-	light_rig.light_frame(cam,view_time,models)
+	light_rig.light_frame(cam,view_time,models,self,front,dt)
 	sparks.update_fx(self,dt)
 	if take!=last_set: world.reset_physics_interpolation()
 	last_set=take

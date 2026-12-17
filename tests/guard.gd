@@ -102,6 +102,10 @@ func run() -> void:
 	tick(11)
 	check(boss.hp==0 and boss.state=="dead", "death on parry")
 	tick(60)
+	check(stage.mode=="play" and stage.cleared>0 and boss.state=="dead" and boss.p<1, "finishing blow has a death animation")
+	stage.button("jump",true)
+	check(stage.request.is_empty(), "no buffered input in finale")
+	tick(ceil(stage.FINALE_TIME / DT) - 60 + 12)
 	check(stage.mode=="won", "win on final parry")
 	boss=setup()
 	stage.hero.hp=1

@@ -21,7 +21,11 @@ func run() -> void:
 	stage.set_physics_process(false)
 	var interactive := DisplayServer.get_name() != "headless"
 	var capture := interactive and OS.get_cmdline_user_args().has("--frames")
-	if not interactive: stage.sound.set_muted(true)
+	if not interactive:
+		# Manual simulation can run several thousand steps without the engine
+		# producing an interpolated render frame. Sample current transforms.
+		stage.physics_interpolation_mode=Node.PHYSICS_INTERPOLATION_MODE_OFF
+		stage.sound.set_muted(true)
 	await wait_frames(54)
 	tap(Vector2(640,516),0)
 	for tick in 10800:

@@ -17,6 +17,59 @@ const RED := Color("d53542")
 const BONE := Color("eedfbd")
 const SKIN := Color("bd7451")
 
+# A single opaque shader handles tempered steel, enamel, wool, hair and
+# bronze. Surface response is packed into UV and UV2 at mesh generation,
+# keeping every articulated segment in one draw call.
+const ARMOUR := """
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+uniform float flash = 0.0;
+uniform float wind_phase = 0.0;
+uniform float gust = 0.0;
+varying float contour;
+
+void vertex(){
+	// Free tips lift slightly against the prevailing wind. Roots sit on
+	// the head and use zero weight.
+	if (UV2.x > 0.0) {
+		float flex=UV2.x*UV2.x;
+		float wind=sin(wind_phase*5.2+UV2.y*3.1-UV2.x*3.5);
+		VERTEX.y+=flex*(0.014*wind+gust*0.023);
+		VERTEX.x+=flex*(0.011*cos(wind_phase*4.1-UV2.y*4.4)+gust*0.015);
+	}
+	contour=UV2.y;
+}
+
+void fragment(){
+	vec3 rgb=COLOR.rgb;
+	float metal=UV.x;
+	float shine=1.0-UV.y;
+	vec3 n=normalize(NORMAL);
+	vec3 eye=normalize(VIEW);
+	float grazing=1.0-clamp(dot(n,eye),0.0,1.0);
+	float rim=grazing*grazing*grazing;
+	vec3 refl=reflect(-eye,n);
+	// Two narrow, softly reflected bands of light from the clouds and
+	// dial guide the eye along curved plates and the blade bevels.
+	float band=abs(refl.y+0.19*refl.x-0.24);
+	float sky=1.0-smoothstep(0.014,0.055+0.18*UV.y,band);
+	float floor_bounce=1.0-smoothstep(0.0,0.25,abs(refl.y+0.41));
+	float sunlit=smoothstep(-0.54,0.46,dot(n,vec3(-0.44,0.89,0.07)));
+	vec3 copper=vec3(1.0,0.65,0.28);
+	vec3 edge=mix(vec3(0.30,0.41,0.74),vec3(1.0,0.79,0.52),sunlit);
+	vec3 glint=(vec3(0.61,0.74,1.0)*sky+0.45*copper*floor_bounce)*metal*shine;
+	glint*=mix(vec3(0.53),rgb,0.72)*0.88;
+	vec3 tint=rgb*(0.97+contour*0.067);
+	if(!OUTPUT_IS_SRGB) tint=pow(max(tint,vec3(0.0)),vec3(2.15));
+	ALBEDO=tint;
+	ROUGHNESS=UV.y;
+	METALLIC=metal*0.53;
+	SPECULAR=0.31+0.34*metal;
+	EMISSION=glint+edge*(0.115+0.47*metal)*rim+tint*(0.078+0.043*metal)+vec3(1.0,0.79,0.46)*flash;
+}
+"""
+
+
 # Revolved cross sections [height, lateral radius, depth, z, peak]. Peak
 # lowers the middle of the plate to make a pointed, heraldic silhouette.
 class Forge:
@@ -24,6 +77,7 @@ class Forge:
 	var ns := PackedVector3Array()
 	var cs := PackedColorArray()
 	var ix := PackedInt32Array()
+	var flex := PackedVector2Array()
 
 	func _stitch(a:int,b:int,n:int):
 		for i in n:
@@ -50,8 +104,9 @@ class Forge:
 
 	func oval(c:Color,center:Vector3,r:Vector3,n:=10,rot:=Basis.IDENTITY):
 		var sections:=[]
-		for j in 7:
-			var a:=PI*(j/6.0-0.5)
+		var rings:=3 if r.length_squared()<.0015 else (4 if n<=7 else 6)
+		for j in rings+1:
+			var a:=PI*(float(j)/rings-0.5)
 			sections.append([r.y*sin(a),r.x*maxf(cos(a),0.002),r.z*maxf(cos(a),0.002)])
 		plate(c,sections,n,center,rot)
 
@@ -79,6 +134,8 @@ class Forge:
 	# Curved locks have a rounded top, a parted edge and a separate shadow
 	# plane below. Use a cubic guide so the wind lifts the tip after the turn.
 	func lock(c:Color,a:Vector3,b:Vector3,d:Vector3,e:Vector3,w:float,normal:Vector3):
+		flex.resize(pts.size())
+		var seed:=a.x*13.0+e.z*16.0
 		for j in 8:
 			var t:=j/7.0
 			var u:=1.0-t
@@ -93,6 +150,7 @@ class Forge:
 				var z:=-cos(TAU*i/7.0)
 				var v:=x*side+z*out*.56
 				pts.append(center+rad*v)
+				flex.append(Vector2(t,sin(seed)))
 				ns.append((v+tangent*.17*t+out*.21).normalized())
 				cs.append(c.lerp(Color("fffdf2"),.18+.24*z+.14*t).darkened(.11 if i==2 else .0))
 			if j>0: _stitch(first-7,first,7)
@@ -109,6 +167,27 @@ class Forge:
 		data[Mesh.ARRAY_VERTEX]=pts
 		data[Mesh.ARRAY_NORMAL]=ns
 		data[Mesh.ARRAY_COLOR]=cs
+		if mat is ShaderMaterial:
+			var response:=PackedVector2Array()
+			var table:={}
+			for c in cs:
+				if not table.has(c):
+					var surface:=Vector2(.12,.6)
+					if c.r>.59 and c.g>c.b*1.425 and c.g>.29:
+						surface=Vector2(.81,.30)
+					elif c.b>.76 and c.g>.63:
+						surface=Vector2(.23,.46) if not flex.is_empty() else Vector2(.83,.235)
+					elif c.b>.67:
+						surface=Vector2(.52,.28)
+					elif c.b>c.r*1.49 and c.b>.29:
+						surface=Vector2(.55,.39)
+					elif c.b>c.r*1.49:
+						surface=Vector2(.24,.55)
+					table[c]=surface
+				response.append(table[c])
+			flex.resize(pts.size())
+			data[Mesh.ARRAY_TEX_UV]=response
+			data[Mesh.ARRAY_TEX_UV2]=flex
 		data[Mesh.ARRAY_INDEX]=ix
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)
 		var obj:=MeshInstance3D.new()
@@ -124,7 +203,8 @@ var hands:Array[Node3D]=[]
 var limbs:Array[Node3D]=[]
 var sword:Node3D
 var offhand:Node3D
-var material:=StandardMaterial3D.new()
+var material:Material
+var enamel:ShaderMaterial
 var cloth:ShaderMaterial
 var mantle_node:MeshInstance3D
 var pennant:ShaderMaterial
@@ -153,6 +233,12 @@ var _bank:=0.
 var _cloth_speed:=0.
 var _cape_turn:=0.
 var _grip_roll:=0.
+var _anchor:=[Vector3.ZERO,Vector3.ZERO]
+var _support:=[false,false]
+var _heels:=[0.,0.]
+var _last_ground:=Vector3.ZERO
+var _both:=0.
+var _cloth_torsion:=0.
 var initialized:=false
 
 func setup(kind:String):
@@ -166,14 +252,23 @@ func setup(kind:String):
 	blade_length=1.67 if hero else (1.15 if tank else (2.327 if swift else 1.48))
 	add_child(rig)
 	rig.scale=Vector3(1.48,1.25,1.35) if tank else (Vector3(0.8,0.89,0.83) if swift else Vector3.ONE)
-	material.vertex_color_use_as_albedo=true
-	material.vertex_color_is_srgb=true
-	material.roughness=0.40
-	material.metallic=0.22
-	material.cull_mode=BaseMaterial3D.CULL_DISABLED
-	material.emission_enabled=true
-	material.emission=Color(1.0,0.77,0.43)
-	material.emission_energy_multiplier=0.0
+	if hero:
+		enamel=ShaderMaterial.new()
+		var shader:=Shader.new()
+		shader.code=ARMOUR
+		enamel.shader=shader
+		material=enamel
+	else:
+		var ordinary:=StandardMaterial3D.new()
+		ordinary.vertex_color_use_as_albedo=true
+		ordinary.vertex_color_is_srgb=true
+		ordinary.roughness=0.40
+		ordinary.metallic=0.22
+		ordinary.cull_mode=BaseMaterial3D.CULL_DISABLED
+		ordinary.emission_enabled=true
+		ordinary.emission=Color(1.0,0.77,0.43)
+		ordinary.emission_energy_multiplier=0.0
+		material=ordinary
 	_build_torso()
 	_build_head()
 	for s in [-1,1]:
@@ -274,8 +369,8 @@ func _build_head():
 				var lead:=Vector3(-.019,.15-j*.057,-.002)+v*.063
 				var shoulder:=Vector3(.012,.174-j*.081+.022*pair,.011)+v*.153
 				var curl:=Vector3(-.017,.064-j*.067+.024*twist,.046)+v*(.158+.017*pair)
-				var end:=Vector3(.009,.095-j*.089+.034*twist,.097)+v*(.132+.042*pair)
-				var hue:=Color("ebe8fa").lerp(Color("908baa"),.297*j+.108*pair)
+				var end:=Vector3(.009,.09-j*.088+.041*twist,.119)+v*(.144+.046*pair)
+				var hue:=Color("ebe8fa").lerp(Color("837c97"),.302*j+.133*pair)
 				var outward:=(v+Vector3.UP*(.98-.3*j)).normalized()
 				g.lock(hue,lead,shoulder-side*.035,curl+side*.048,end+side*(.054+.053*twist),.055-.006*j,outward)
 		# A few upturned flyaways break the backlit silhouette.
@@ -292,11 +387,17 @@ func _build_head():
 			var x:=.132*k
 			g.lock(Color("e1dff4").darkened(.057*absf(k)),Vector3(x*.47,.144,-.021),
 				Vector3(x-.009,.183,z-.014),Vector3(x+.06,.094,z-.064),
-				Vector3(x+.008,.049+.034*sin(i*5.1)-.094*k*k,z-.013),.04,Vector3(k*.65,.536,-1))
+				Vector3(x+.008,.071+.039*sin(i*5.1)-.099*k*k,z-.013),.04,Vector3(k*.65,.536,-1))
 		for s in [-1,1]:
 			var normal:=Vector3(.8*s,.56,-.21)
 			g.lock(Color("d6d5e9"),Vector3(.055*s,.164,-.008),Vector3(.173*s,.119,-.132),
 				Vector3(.118*s,.013,.022),Vector3(.191*s,.059,.131),.052,normal)
+			g.lock(Color("f8efff"),Vector3(.043*s,.148,-.036),Vector3(.118*s,.248,-.028),
+				Vector3(.119*s,.075,.136),Vector3(.165*s,.159,.252),.021,normal)
+			g.lock(Color("ebe6fa"),Vector3(.058*s,.146,-.048),Vector3(.163*s,.19,-.079),
+				Vector3(.158*s,.081,.124),Vector3(.171*s,.101,.175),.032,normal)
+			g.lock(Color("fcf5ff"),Vector3(.026*s,.162,-.009),Vector3(.012*s,.249,-.142),
+				Vector3(.086*s,.182,-.068),Vector3(.12*s,.237,.034),.012,normal)
 			g.lock(Color("bbb9d9"),Vector3(.102*s,.09,-.062),Vector3(.146*s,.051,-.121),
 				Vector3(.119*s,-.023,-.051),Vector3(.115*s,-.052,-.067),.025,normal)
 
@@ -363,6 +464,12 @@ func _build_leg(s:int):
 	g.oval(trim,Vector3(.0,.012,-.117),Vector3(.07,.081,.017),4)
 	g.oval(sleeve,Vector3(.0,.012,-.126),Vector3(.048,.061,.015),4)
 	g.plate(trim,[[-.446,.074,.082],[-.419,.076,.086]])
+	if hero:
+		# A tapered raised rib down the greave continues the line of
+		# the knee plate when the rear leg is foreshortened.
+		g.plate(NIGHT,[[-.391,.012,.016],[-.318,.026,.032],[-.156,.033,.075],[-.136,.027,.06]],7,Vector3(.071*s,0,.027))
+		g.line(GOLD,Vector3(.105*s,-.15,.008),Vector3(.084*s,-.389,.024),.007,.28)
+		g.line(BRONZE,Vector3(.086*s,-.389,.021),Vector3(.075*s,-.424,.038),.006,.86)
 	limbs.append(g.mount(rig,material))
 	g=Forge.new()
 	g.oval(INK,Vector3(0,-.001,.0),Vector3(.084,.087,.098))
@@ -372,6 +479,11 @@ func _build_leg(s:int):
 	g.oval(mail,Vector3(0,-.047,-.178),Vector3(.093,.044,.091),8)
 	g.oval(INK,Vector3(0,-.112,-.124),Vector3(.09,.011,.122),8)
 	g.oval(INK,Vector3(0,-.112,.038),Vector3(.08,.011,.06),8)
+	if hero:
+		g.plate(NIGHT,[[-.091,.08,.051],[-.028,.09,.055],[.017,.059,.032],[.054,.003,.002]],8,Vector3(0,0,.064))
+		g.line(trim,Vector3(.087*s,-.069,.074),Vector3(.05*s,.032,.087),.005,.73)
+		g.line(BRONZE,Vector3(.092*s,-.073,-.14),Vector3(.075*s,-.02,-.154),.006,.6)
+		g.line(trim,Vector3(.075*s,-.02,-.154),Vector3(0,.004,-.165),.006,.66)
 	limbs.append(g.mount(rig,material))
 
 func _build_arm(s:int):
@@ -418,6 +530,10 @@ func _build_arm(s:int):
 	g.plate(trim,[[-.276,.062,.066],[-.255,.065,.072]])
 	g.plate(trim,[[-.102,.086,.09],[-.076,.086,.091]])
 	if hero:
+		g.plate(BRONZE,[[-.277,.062,.068],[-.27,.068,.073],[-.261,.068,.072]])
+		g.plate(LIGHT,[[-.264,.068,.072],[-.259,.068,.073]])
+		g.plate(NIGHT,[[-.25,.006,.008],[-.18,.023,.041],[-.117,.025,.05],[-.094,.006,.009]],6,Vector3(.064*s,0,0))
+		g.line(LIGHT,Vector3(.092*s,-.133,.011),Vector3(.079*s,-.237,.0),.006,.19)
 		for j in 3:
 			var a:=j*TAU/3
 			g.line(GOLD,Vector3(.083*sin(a),-.108,.083*cos(a)),Vector3(.061*sin(a+.351),-.259,.061*cos(a+.351)),.006,.18)
@@ -538,7 +654,27 @@ func _weapon() -> Node3D:
 	g.oval(LIGHT,Vector3(0,.179,.0),Vector3(.064,.054,.088),8)
 	g.oval(Color("0591c3") if hero else RED,Vector3(0,.179,.0),Vector3(.049,.045,.101),6)
 	g.oval(Color.WHITE,Vector3(-.008,.186,0),Vector3(.012,.017,.106),4)
+	if hero:
+		# Dark sapphire channel edged in steel. The crossguard repeats
+		# the compass motif in the cloak clasp.
+		g.plate(Color("193965"),[[.269,.013,.038],[.357,.019,.041],[far*.86,.001,.018]],4)
+		g.plate(Color("b8f5ff"),[[.292,.005,.046],[.461,.006,.041],[far*.795,.001,.021]],4)
+		for face in [-1,1]:
+			var hub:=Vector3(0,.179,.081*face)
+			for i in 8:
+				var angle:=i*TAU/8.
+				var ray:=Vector3(sin(angle),cos(angle),-.12*face)
+				var span:=.106 if i%2==0 else .075
+				g.line(LIGHT,hub+ray*.043,hub+ray*span,.012,.064,4)
 	return g.mount(rig,material)
+
+func grip() -> Vector3:
+	return sword.global_position
+
+func hilt() -> Vector3:
+	# Base of the striking part, not the end of the polearm's shaft.
+	var t:=1.55 if swift else (.69 if tank else .22)
+	return sword.to_global(Vector3.UP*t)
 
 func tip() -> Vector3:
 	return sword.to_global(Vector3.UP*blade_length)
@@ -546,8 +682,8 @@ func tip() -> Vector3:
 func _build_cape():
 	var plane:=PlaneMesh.new()
 	plane.size=Vector2(1.4,1.7)
-	plane.subdivide_width=39
-	plane.subdivide_depth=30
+	plane.subdivide_width=39 if hero else 19
+	plane.subdivide_depth=30 if hero else 13
 	cloth=ShaderMaterial.new()
 	cloth.shader=preload("res://art3d/knight_cape.gdshader")
 	cloth.set_shader_parameter("mantle",hero)
@@ -595,6 +731,11 @@ func _blade_pose(item:Node3D,at:Vector3,d:Vector3,twist:float):
 
 func reset_motion():
 	initialized=false
+	_support.fill(false)
+	_heels.fill(0.)
+	_both=0.
+	_cloth_torsion=0.
+	_step=Vector3.ZERO
 	run=0.
 	resting=0.
 	foot_cycle=0.
@@ -617,17 +758,20 @@ func travel(local_step:Vector3, spin:float, dt:float):
 func _pace(k:int,side:float,cycle:float,contact:float)->Vector3:
 	var u:=fposmod(foot_cycle/TAU+.5*k,1.)
 	var swing:=clampf((u-contact)/(1.-contact),0.,1.)
-	var lift:=sin(swing*PI)
+	var lift:=sin(swing*PI)*(1.+.27*cos(swing*PI))
 	var reach:float=.5-u/contact if u<contact else smoothstep(0.,1.,swing)-.5
-	var q:=_heading*reach*(cycle*contact)
+	var q:=_heading.normalized()*reach*(cycle*contact)
 	q.x+=(.204 if hero else .162)*side
 	q.y=.121+lift*(.242 if hero or swift else .17)
 	return q
 
-func pose(f:Dictionary,t:float,dt:float):
+func pose(f:Dictionary,t:float,dt:float,finale:=0.):
 	var state:String=f.state
 	var p:float=f.p
-	var moving:=state=="run" or (state in ["charge","block"] and _step.length()>.002)
+	var ground:=global_position*Vector3(1,0,1)
+	var stride_distance:=ground.distance_to(_last_ground) if initialized else 0.
+	_last_ground=ground
+	var moving:=state in ["run","charge","block"] and _step.length()>.002
 	var dash:=state=="dash" or state=="thrust"
 	var air:=state=="jump"
 	var cut:=state=="slash" or state=="strike"
@@ -647,14 +791,18 @@ func pose(f:Dictionary,t:float,dt:float):
 	var blend:=1.0-exp(-dt*20.0) if initialized else 1.0
 	var walking:=state in ["charge","block"]
 	run=lerpf(run,(.58 if walking else 1.) if moving else 0.0,blend)
-	resting=lerpf(resting,1.0 if hero and state=="idle" else 0.0,blend)
-	var cycle:=1.38 if walking else (2.13 if hero or swift else 1.69)
-	var contact:=.53 if walking or tank else (.458 if hero else .409)
-	if moving: foot_cycle=fposmod(foot_cycle+TAU*minf(.12,_step.length())/cycle,TAU)
+	# Rise out of the lunge and salute as the final chime rings out.
+	var salute:=smoothstep(.35,1.21,finale)
+	resting=lerpf(resting,1.-salute if hero and state=="idle" else 0.0,blend)
+	var cycle:=1.26 if walking else (2.32 if hero or swift else 1.69)
+	var contact:=.548 if walking or tank else (.423 if hero else .409)
+	if moving: foot_cycle=fposmod(foot_cycle+TAU*minf(.195,stride_distance/rig.scale.z)/cycle,TAU)
 	var stride:=cos(foot_cycle)*run
-	var bob:=.057*run*absf(cos(foot_cycle))
+	var bob:=.033*run*(1.+cos(foot_cycle*2.0+.44))
 	var breath:=.013*sin(t*3.24)
 	var strike:=0.0
+	var press:=0.0
+	var lift_both:=0.0
 	var hand:=Vector3(.438,.22,-.302)
 	var aim:=Vector3(.38,-.18,-1.0)
 	var roll:=1.18
@@ -665,30 +813,33 @@ func pose(f:Dictionary,t:float,dt:float):
 		aim=Vector3(-.27,.49,-1.0)
 	if hero and state=="idle":
 		var guard_shift:=.5+.5*sin(t*1.857)
-		hand=Vector3(.486,.183+guard_shift*.067,-.396)
-		aim=Vector3(.421,-.274+.153*guard_shift,-1.0)
-		left=Vector3(-.343,-.195+guard_shift*.148,-.499)
-		turn=-.317+.154*guard_shift
+		hand=Vector3(.605,-.059+guard_shift*.094,-.428)
+		aim=Vector3(.472,-.401+.121*guard_shift,-1.0)
+		left=Vector3(-.341,-.261+guard_shift*.107,-.478)
+		turn=-.41+.162*guard_shift
 	if run>.01:
-		hand=hand.lerp(Vector3(.46,.18,-.224+stride*.138) if hero else Vector3(.418,.077,.019+stride*.132),run)
-		aim=aim.lerp(Vector3(.47,-.227,-.89) if hero else Vector3(.63,-.29,-.63),run)
-		left=left.lerp(Vector3(-.387,.14+.17*stride,-.153-.349*stride),run)
-		turn+=stride*.207
+		hand=hand.lerp(Vector3(.488,.138+.092*stride,-.232-stride*.201) if hero else Vector3(.418,.077,.019-stride*.132),run)
+		aim=aim.lerp(Vector3(.47,-.243+.102*stride,-.89) if hero else Vector3(.63,-.29,-.63),run)
+		left=left.lerp(Vector3(-.362,.145-.177*stride,-.133+.366*stride),run)
+		turn+=stride*.277
 	if state=="block":
-		hand=Vector3(.12,.494,-.552)
-		aim=Vector3(-.572,.862,-.273)
+		lift_both=1.
+		hand=Vector3(.008,.478,-.494)
+		aim=Vector3(-.644,.798,-.325)
 		left=hand-aim.normalized()*.152
 		left.x-=.065
 		turn=.514
 		roll=.53
 	elif air:
-		hand=Vector3(.148,.951,-.014).lerp(Vector3(.313,.18,-.459),smoothstep(.61,.95,p))
+		lift_both=1.-smoothstep(.67,.94,p)
+		hand=Vector3(.148,.951,-.151).lerp(Vector3(.313,.18,-.459),smoothstep(.61,.95,p))
 		aim=Vector3(.373,.86,.62).lerp(Vector3(.34,-.19,-.938),smoothstep(.61,.96,p))
 		left=hand-aim.normalized()*.141+Vector3(-.047,.007,-.012)
 	elif state=="charge" or dash:
 		var thrust:=smoothstep(.0,.36,p) if state=="thrust" else 0.0
 		hand=Vector3(.428,.285,.146).lerp(Vector3(.165,.352,-.736),thrust)
 		aim=Vector3(-.148,.026,-1.0)
+		press=thrust
 		if state=="dash":
 			aim=Vector3(.73,-.19,.85)
 			hand=Vector3(.497,.10,.187)
@@ -709,21 +860,31 @@ func pose(f:Dictionary,t:float,dt:float):
 		var index:=int(f.get("combo",0))
 		var sign_swing:=-1.0 if index==1 else 1.0
 		var finish:=index==2 or tank
-		var sweep:=smoothstep(.105,.578,p) if hero else smoothstep(.0,.527,p)
-		var hold:=smoothstep(.0,.107,p) if hero else 1.0
-		var settle:=smoothstep(.693,1.0,p)
-		var angle:=lerpf(1.977,-1.878,sweep)*sign_swing
-		var high:=lerpf(.525,-.231,sweep)
+		# The elbow leads the edge. Cross the opponent's centre line on
+		# the first active frame, then let the weight finish the cut.
+		var sweep:=smoothstep(.097,.548,p-.024 if index==1 else p) if hero else smoothstep(.0,.527,p)
+		var hold:=smoothstep(.0,.13,p) if hero else 1.0
+		var settle:=smoothstep(.666,1.0,p)
+		var angle:=lerpf(1.897,-1.94,sweep)*sign_swing
+		var high:=lerpf(.535,-.362,sweep)
+		if index==1:
+			high=lerpf(-.271,.587,sweep)
 		if finish:
-			high=lerpf(.97,-.396,sweep)
-			angle*=.68
-		var dir:=Vector3(sin(angle),high,-cos(angle))
-		var reach:=Vector3(.212+.45*sin(angle*.8),.333+high*.328,-.12-.534*cos(angle*.8))
+			angle*=.61
+			high=lerpf(1.29,-.447,sweep)
+			lift_both=hold*(1.-settle)
+		var dir:=Vector3(sin(angle),high,-cos(angle)).normalized()
+		var elbow_lead:=angle*.758-.176*sign_swing
+		var reach:=Vector3(.212+.455*sin(elbow_lead),.363+high*.335,-.191-.514*cos(elbow_lead))
+		if hero:
+			press=smoothstep(.108,.419,p)*(1.-settle)
+			if finish:
+				reach=Vector3(.042+.188*sin(angle),.375+.386*high,-.218-.347*cos(angle))
 		hand=hand.lerp(reach,hold*(1.0-settle))
 		aim=aim.lerp(dir,hold*(1.0-settle))
-		turn=lerpf(turn,-angle*.447,hold*(1.0-settle))
+		turn=lerpf(turn,clampf(-angle*.411+.164*sign_swing,-.738,.754),hold*(1.0-settle))
 		roll-=.644*hold*(1.0-settle)
-		left=Vector3(-.539,.26,.144+.33*sin(-angle))
+		left=left.lerp(Vector3(-.498,.263,-.196-.358*sin(angle)),hold*(1.-settle))
 		strike=sin(PI*sweep)
 		if swift:
 			hand=Vector3(.202,.365,-.514)
@@ -757,78 +918,126 @@ func pose(f:Dictionary,t:float,dt:float):
 			left.x-=.195
 			left.z+=.311
 		roll=.15
-	var forward:=.162+resting*(.365+.046*sin(t*1.857))+.306*slide+.233*brace+(.345 if hero else .23)*run+.54*rush+.36*low+.27*recover-.315*hurt+.165*strike+.16*charge+.18*jump
+	if salute>0.:
+		var sweep:=smoothstep(.68,1.39,finale)
+		hand=hand.lerp(Vector3(.32,.13,-.41),salute)
+		hand=hand.lerp(Vector3(.082,.423,-.406),sweep)
+		aim=aim.slerp(Vector3(.92,.11,-.46),salute)
+		aim=aim.slerp(Vector3(-.07,.996,-.12),sweep)
+		left=left.lerp(Vector3(-.28,-.076,-.094),salute)
+		turn=lerpf(turn,.15,salute)
+		roll=lerpf(roll,.21,sweep)
+	var forward:=.162+resting*(.404+.043*sin(t*1.857))+.21*slide+.233*brace+(.289 if hero else .23)*run+.465*rush+.36*low+.27*recover-.315*hurt+.154*strike+.127*press+.16*charge+.18*jump
+	forward-=.125*salute
 	var body_blend:=1.-exp(-dt*(37. if low>0. or dash or cut else 24.)) if initialized else 1.
 	_lean=lerpf(_lean,forward,body_blend)
 	forward=_lean
 	torso_yaw=lerpf(torso_yaw,turn,body_blend)
-	var torso:=Basis(Vector3.RIGHT,-forward)*Basis(Vector3.UP,torso_yaw)*Basis(Vector3.BACK,.095*stride-.078*focus+_bank)
-	var hip:=Vector3(stride*.033,.883-.174*resting+breath+bob-(.104*run if hero else .0)-.225*rush-.128*slide-.243*low-.082*focus-.099*charge-.077*strike-.133*brace,-.089*rush)
+	var torso:=Basis(Vector3.RIGHT,-forward)*Basis(Vector3.UP,torso_yaw)*Basis(Vector3.BACK,.053*stride-.078*focus+_bank)
+	var hip:=Vector3(-stride*.044+.042*press,.883-.189*resting+breath+bob-(.123*run if hero else .0)-.205*rush-.128*slide-.243*low-.082*focus-.099*charge-.063*strike-.133*brace,-.082*rush-.086*press-.038*resting)
+	if hero and cut: hip.y-=.088
 	_stance=_stance.lerp(hip,body_blend)
 	hip=_stance
 	chest.transform=Transform3D(torso,hip)
-	var glance:float=-.153*(run+resting) if hero else 0.0
-	head.transform=Transform3D(Basis(Vector3.UP,torso_yaw*.39+glance)*Basis(Vector3.RIGHT,-forward*.24+hurt*.36),hip+torso*Vector3(0,.763,-.045))
+	var glance:float=.013*(run+resting) if hero else 0.0
+	head.transform=Transform3D(Basis(Vector3.UP,torso_yaw*.39+glance)*Basis(Vector3.RIGHT,-forward*.24+hurt*.36-.21*smoothstep(1.38,1.75,finale)),hip+torso*Vector3(0,.763,-.045))
 	# Smooth stance changes while keeping attack impact frames decisive.
 	var attack_blend:=1.0-exp(-dt*54.0) if cut or dash or state=="block" else blend
 	if not initialized:
 		old_hand=hand
 		_left_hand=left
 		_grip_roll=roll
-		old_aim=aim
+		old_aim=aim.normalized()
 	old_hand=old_hand.lerp(hand,attack_blend)
 	_left_hand=_left_hand.lerp(left,attack_blend)
 	left=_left_hand
 	_grip_roll=lerpf(_grip_roll,roll,attack_blend)
 	roll=_grip_roll
-	old_aim=old_aim.lerp(aim.normalized(),attack_blend).normalized()
-	if old_aim.length_squared()<.2: old_aim=Vector3.FORWARD
+	var target:=aim.normalized()
+	var arc:=old_aim.angle_to(target)
+	if arc>.0001:
+		if arc>PI-.01: target=(target+Vector3.UP*.017).normalized()
+		var alpha:=minf(attack_blend,(47. if cut else 25.)*dt/arc)
+		old_aim=old_aim.slerp(target,alpha).normalized()
+	_both=lerpf(_both,lift_both,attack_blend)
+	var primary:=hip+torso*Vector3(.236,.484,-.017)
+	var grip_point:=hip+old_hand-Vector3.BACK*forward*.238
+	grip_point=primary+(grip_point-primary).limit_length(.659)
+	_blade_pose(sword,grip_point,old_aim,roll)
 	for k in 2:
 		var side:=float(k*2-1)
 		var i:=k*5
 		var ankle:=Vector3((.238+.114*resting)*side,.121,-(.262+.302*resting)*side)
 		var step_pos:=_pace(k,side,cycle,contact)
-		ankle=ankle.lerp(step_pos,run)
+		ankle=ankle.lerp(step_pos,minf(1.,run*(1.72 if walking else 1.)))
 		if brace>0:
-			ankle.z-=.205*side*brace
-			ankle.x+=.11*side*brace
+			ankle.z-=.205*side*brace*(1.-run*1.72)
+			ankle.x+=.082*side*brace
 		if dash or low>.0 or charge>.0 or strike>.0:
 			ankle.z-=side*(.338*rush+.235*low+.121*charge+.144*strike)
 			ankle.x+=side*(.073*low+.052*rush)
+		if hero and cut:
+			ankle.z-=side*.109
+			if side>0: ankle.z-=.139*press
 		if air:
 			ankle.y+=jump*(.356+.042*side)
 			ankle.z+=jump*(.152-.222*side)
 		if initialized:
 			ankle=_ankles[k].lerp(ankle,1.-exp(-dt*(72. if moving else 39.)))
+		# Anchor support in arena coordinates. The camera and facing
+		# can both change mid-stride. Release the pin at toe-off, or
+		# when a hard reversal would stretch the leg.
+		var phase:=fposmod(foot_cycle/TAU+.5*k,1.)
+		var support:=moving and phase<=contact and run>.39
+		if support:
+			ankle.y=.121
+			var planted:=rig.to_local(_anchor[k]) if _support[k] else ankle
+			if planted.distance_squared_to(ankle)<.048:
+				ankle=planted
+			_anchor[k]=rig.to_global(ankle)
+		_support[k]=support
 		_ankles[k]=ankle
-		var thigh:=hip+Vector3(side*.106,0,.0)
+		var thigh:=hip+Vector3(side*.106,0,stride*side*.048)
 		var knee:=_bend(thigh,ankle,Vector3(side*(.265+.196*resting),0,-1),.454,.461)
 		_set_link(limbs[i],thigh,knee,.458)
 		_set_link(limbs[i+1],knee,ankle,.474)
 		limbs[i+2].position=ankle
-		limbs[i+2].rotation=Vector3(-maxf(0.0,ankle.y-.121)*1.65,-side*(.25-.17*run),0)
+		var swing:=clampf((phase-contact)/(1.-contact),0.,1.)
+		var pitch:=-maxf(0.0,ankle.y-.121)*1.65
+		if moving and not support:
+			pitch=sin(swing*PI)*lerpf(-1.06,.36,smoothstep(.25,.89,swing))*run
+		_heels[k]=0. if support else lerpf(_heels[k],pitch,1.-exp(-dt*42.))
+		limbs[i+2].rotation=Vector3(_heels[k],-side*(.25-.17*run)+.213*resting*(1.-side),0)
 		var shoulder:=hip+torso*Vector3(.236*side,.484,-.017)
-		var wrist:=hip+(old_hand if k==1 else left)
-		wrist.z-=forward*.238
-		var arm_len:=wrist-shoulder
-		wrist=shoulder+arm_len.limit_length(.673)
+		var wrist:=grip_point
+		if k==0:
+			wrist=hip+left-Vector3.BACK*forward*.238
+			wrist=wrist.lerp(grip_point-old_aim*.154,_both)
+			wrist=shoulder+(wrist-shoulder).limit_length(.662+.028*_both)
 		var elbow:=_bend(shoulder,wrist,Vector3(side*.806,-.81,.849),.343,.321)
 		_set_link(limbs[i+3],shoulder,elbow,.332)
 		_set_link(limbs[i+4],elbow,wrist,.311)
 		hands[k].position=wrist
 		hands[k].basis=Basis(Quaternion(Vector3.DOWN,(wrist-elbow).normalized()))
 		if k==1:
-			_blade_pose(sword,wrist,old_aim,roll)
 			# Orient each curled finger around the hilt while the wrist turns.
 			hands[k].basis=sword.basis*Basis(Vector3.UP,-1.31)
+		elif _both>.001:
+			hands[k].basis=hands[k].basis.slerp(sword.basis*Basis(Vector3.UP,1.31),_both)
 		elif tank:
 			offhand.position=wrist+Vector3(-.056,.023,-.124)
 			offhand.rotation=Vector3(-.176,.549+.516*focus+.54*strike,.125)
 	rig.rotation.x=1.483*fallen
 	rig.position.y=-.06*fallen
-	material.emission_energy_multiplier=flash*.78
+	if hero:
+		enamel.set_shader_parameter("flash",flash*.76)
+		enamel.set_shader_parameter("wind_phase",t)
+		enamel.set_shader_parameter("gust",_cloth_speed)
+	else:
+		(material as StandardMaterial3D).emission_energy_multiplier=flash*.49
 	var collar:=Vector3(0,.591,.125)
-	var lift:=Basis(Vector3.RIGHT,forward*.70)
+	_cloth_torsion=lerpf(_cloth_torsion,torso_yaw,1.-exp(-dt*6.) if initialized else 1.)
+	var lift:=Basis(Vector3.UP,.54*(_cloth_torsion-torso_yaw))*Basis(Vector3.RIGHT,forward*.74)
 	mantle_node.transform=Transform3D(lift,collar-lift*collar)
 	_cloth_speed=lerpf(_cloth_speed,clampf(.243+run*.43+rush*.863+jump*.39,0.,1.),1.-exp(-dt*11.) if initialized else 1.)
 	for fabric in [cloth,pennant]:
