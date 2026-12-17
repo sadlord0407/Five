@@ -2,7 +2,7 @@ extends Node2D
 ## Fixed-step simulation in flat world coordinates. Project onto the courtyard only when drawing.
 const CENTER := Vector2(640,385)
 const RADIUS := 428.0
-const FLAT := 0.595
+const FLAT := 0.48
 const MAX_DASH := 0.78
 const MAX_JUMP := 1.85
 const CHARGE := 0.30

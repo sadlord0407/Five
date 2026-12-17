@@ -280,9 +280,9 @@ func health():
 		draw_circle(Vector2(640,53),9,GOLD,false,2.5,true)
 		diamond(640,53,5,CREAM)
 		if boss.punish and boss.state == "recover":
-			plaque(640,96,203,37,Color("103142e5"),ICE)
-			label("КОНТРАТАКА",640,95,20,ICE,BOLD)
-	if game.notice > 0 and game.cleared == 0:
+			plaque(640,671,203,37,Color("103142e5"),ICE)
+			label("КОНТРАТАКА",640,670,20,ICE,BOLD)
+	if game.notice > 0 and game.cleared == 0 and not (game.wave==4 and game.enemies[0].state=="recover"):
 		var w := TEXT.get_string_size(game.message,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+58
 		plaque(640,678,w,47,Color("07152fe8"),Color("537288"))
 		label(game.message,640,677,22,MIST)

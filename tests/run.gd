@@ -22,9 +22,18 @@ var phase_start_counters := 0
 func _initialize() -> void:
 	run.call_deferred()
 
+func display_point(pos: Vector2) -> Vector2:
+	# On the 20:9 test viewport the stick remains pinned to the left,
+	# the three action buttons shift right, and the cards stay centred.
+	if not OS.get_cmdline_user_args().has("--wide") or pos == STICK:
+		return pos
+	if pos in [SWORD, JUMP, DASH, Vector2(1140,48)]:
+		return pos + Vector2(320,0)
+	return pos + Vector2(160,0)
+
 func touch(pos: Vector2, index: int, down: bool) -> void:
 	var event := InputEventScreenTouch.new()
-	event.position = pos
+	event.position = display_point(pos)
 	event.index = index
 	event.pressed = down
 	stage._input(event)
@@ -132,6 +141,7 @@ func observe() -> void:
 func run() -> void:
 	# The dummy display starts square, which would shift every touch vertically.
 	root.size = Vector2i(1280, 720)
+	if OS.get_cmdline_user_args().has("--wide"): root.size = Vector2i(1600,720)
 	var scene := load("res://main.tscn") as PackedScene
 	if scene == null:
 		push_error("Main scene failed to load.")

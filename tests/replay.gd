@@ -2,7 +2,7 @@ extends "res://tests/run.gd"
 ## Render the test drive, including a lateral evasion and jumping counter.
 ## godot --fixed-fps 60 --script res://tests/replay.gd
 ## With a rendering display, add -- --frames to save PNGs under user://.
-const PHOTOS := {1216:"01-pause", 1234:"02-volley", 1280:"03-ring", 1308:"04-counter"}
+const PHOTOS := {1216:"01-pause", 1232:"02-volley", 1274:"03-leap", 1280:"03-ring", 1308:"04-counter"}
 
 func steer() -> void:
 	if not showcase(): super.steer()
@@ -50,8 +50,33 @@ func run() -> void:
 	await create_timer(0.18).timeout
 	quit(0 if ok else 1)
 
-# Read-only observation, no state edits. Operate the same three touch buttons and joystick.
+# Read the tell, evade through the enemy, then clear the follow-up from the left.
 func showcase() -> bool:
+	if OS.get_cmdline_user_args().has("--lateral"): return lateral()
+	if stage.wave != 4:
+		return false
+	var b: Dictionary = stage.enemies[0]
+	if b.phase != 2 or b.hp <= 0 or b.step > 0:
+		return false
+	var h: Dictionary = stage.hero
+	release_sword()
+	if b.state in ["phase","idle","run"]:
+		var toward: Vector2 = b.pos + Vector2(212,-12) - h.pos
+		move_stick(toward if toward.length() > 7.0 else Vector2.ZERO)
+		return true
+	if b.repeat and b.state == "wind" and b.p >= 0.18 and stage.jump_cd <= 0 and h.state in ["idle","run"]:
+		move_stick(h.pos.direction_to(b.pos))
+		tap(JUMP,4)
+	elif not b.repeat and h.state == "run" and b.state == "wind" and h.pos.x-b.pos.x < 128 and stage.dash_cd <= 0:
+		move_stick(Vector2.LEFT)
+		tap(DASH,3)
+	elif h.state not in ["jump","dash"]:
+		var retreat: Vector2 = Vector2(-263,104)-h.pos
+		move_stick(retreat if retreat.length()>7.0 else Vector2.ZERO)
+	return true
+
+# Read-only observation, no state edits. Operate the same three touch buttons and joystick.
+func lateral() -> bool:
 	if stage.wave != 4:
 		return false
 	var b: Dictionary = stage.enemies[0]

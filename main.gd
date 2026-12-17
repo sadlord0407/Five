@@ -7,13 +7,20 @@ const Hud = preload("res://hud.gd")
 const MINT := Color("7ffff9")
 const WARM := Color("ffde95")
 var swords = Swords.new()
+var dancer = preload("res://dancer.gd").new()
 var clockwork = preload("res://clockwork.gd").new()
 var offset := Vector2.ZERO
 var background
 var intro := []
+var projection := FLAT
+var duel_camera := false
+var framing := Vector2.ZERO
+var margin := Vector2.ZERO
+var closing := false
 
 func _ready():
 	get_tree().quit_on_go_back = false
+	get_tree().auto_accept_quit = false
 	background = Courtyard.new()
 	background.z_index = -2
 	add_child(background)
@@ -21,6 +28,7 @@ func _ready():
 	add_child(sound)
 	controls = Hud.new()
 	controls.game = self
+	controls.top_level = true
 	controls.z_index = 3
 	add_child(controls)
 	hero = fighter("hero",Vector2(-306,235))
@@ -32,22 +40,61 @@ func _ready():
 	resize()
 
 func resize():
-	var margin := (get_viewport_rect().size - Vector2(1280,720))*0.5
-	var zoom := 1.055
-	scale = Vector2.ONE*zoom
-	position = margin - CENTER*(zoom-1.0)
-	controls.scale = Vector2.ONE/zoom
-	controls.position = CENTER*(zoom-1.0)/zoom
+	margin = (get_viewport_rect().size - Vector2(1280,720))*0.5
+	controls.position = margin
 	controls.extra = clampf(margin.x,0,195)
 	controls.queue_redraw()
+	frame_arena(0.0)
+
+func frame_arena(dt: float):
+	# The duel uses a lower viewing angle. All attacks are projected with
+	# exactly the same matrix as the floor and the world-space foot points.
+	var duel := wave == 4 and mode != "title"
+	var zoom := 1.38 if duel else 1.20
+	if duel != duel_camera:
+		duel_camera = duel
+		framing = Vector2.ZERO
+		background.set_eclipse(duel)
+	projection = 0.37 if duel else FLAT
+	swords.projection = projection
+	dancer.projection = projection
+	clockwork.projection = projection
+	background.scale = Vector2(1.0,1.0 if duel else FLAT/0.595)
+	background.position = offset * 0.5 + Vector2(0,CENTER.y*(1.0-background.scale.y))
+	if duel and not enemies.is_empty() and mode == "play":
+		# Follow only when either fighter approaches a screen edge.
+		var h: Vector2 = hero.pos
+		var b: Vector2 = enemies[0].pos
+		var left := minf(h.x,b.x)
+		var right := maxf(h.x,b.x)
+		var target := Vector2.ZERO
+		target.x = minf(0,left+237.0) + maxf(0,right-237.0)
+		target.y = minf(0,minf(h.y,b.y)-32) + maxf(0,maxf(h.y,b.y)-194)
+		target *= Vector2(-zoom,-zoom*projection)
+		target.y = clampf(target.y,-104.0,119.0)
+		framing = framing.lerp(target,1.0-exp(-dt*7.0))
+	var camera := Vector2(0,81 if duel else 20) + framing
+	scale = Vector2.ONE*zoom
+	position = margin - CENTER*(zoom-1.0)+camera
 
 func _notification(what):
 	if not is_node_ready(): return
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
 		if mode == "play": pause_game()
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST or (what == NOTIFICATION_WM_GO_BACK_REQUEST and mode == "title"):
+		exit_game()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if mode == "title": get_tree().quit()
-		else: pause_game()
+		pause_game()
+
+func exit_game():
+	if closing: return
+	closing = true
+	set_process_input(false)
+	set_physics_process(false)
+	sound.set_muted(true)
+	# Give the mixer time to release its Ogg decoders before closing the tree.
+	await get_tree().create_timer(0.16).timeout
+	get_tree().quit()
 
 func _input(event: InputEvent):
 	if controls: controls.handle(event)
@@ -60,17 +107,16 @@ func _physics_process(dt: float):
 		offset = Vector2(sin(time*446),cos(time*301))*shake
 	else:
 		offset = Vector2.ZERO
-	background.position = offset * 0.5
-	if background.has_method("set_eclipse"): background.set_eclipse(wave == 4 and mode != "title")
+	frame_arena(dt)
 	queue_redraw()
 	controls.queue_redraw()
 
 func screen(v: Vector2) -> Vector2:
-	return CENTER + Vector2(v.x,v.y*FLAT) + offset
+	return CENTER + Vector2(v.x,v.y*projection) + offset
 
 func ellipse(pos: Vector2, radius: float, color: Color, width: float = -1):
 	if radius < 0.1: return
-	draw_set_transform(pos,0,Vector2(1,FLAT))
+	draw_set_transform(pos,0,Vector2(1,projection))
 	draw_circle(Vector2.ZERO,radius,color,width < 0,width,true)
 	draw_set_transform(Vector2.ZERO)
 
@@ -85,8 +131,10 @@ func zone_points(e: Dictionary, k: float) -> PackedVector2Array:
 	else:
 		if e.move != "ring": vertices.append(screen(e.lock))
 		var extent: float = PI if e.move == "ring" else e.arc
+		# The full circle must not duplicate its first vertex for the fill.
+		var intervals := 64.0 if e.move == "ring" else 63.0
 		for i in 64:
-			vertices.append(screen(e.lock+dir.rotated(lerpf(-extent,extent,i/63.0))*distance))
+			vertices.append(screen(e.lock+dir.rotated(lerpf(-extent,extent,i/intervals))*distance))
 	return vertices
 
 func telegraph(e: Dictionary):
@@ -102,11 +150,17 @@ func telegraph(e: Dictionary):
 	if e.state == "strike": progress = 1
 	var poly := zone_points(e,1.0)
 	var strength: float = 1.0-e.p if e.state == "strike" else 1.0
-	draw_colored_polygon(poly,Color(danger,0.15*strength))
+	draw_colored_polygon(poly,Color(danger,0.12*strength))
 	if progress > 0.005:
-		draw_colored_polygon(zone_points(e,progress),Color(danger,0.21*strength))
+		draw_colored_polygon(zone_points(e,progress),Color(danger,0.14*strength))
 	poly.append(poly[0])
-	draw_polyline(poly,Color(Color("8a1710"),0.60*strength),4.5,true)
+	var launching: bool = e.kind=="boss" and e.phase==2 and (e.state=="strike" or (e.state=="hold" and e.p>0.69) or (e.repeat and e.p>0.71))
+	if launching:
+		draw_polyline(poly,Color(Color("7d0921"),0.99*strength),8.0,true)
+		draw_polyline(poly,Color(Color("ff2935"),strength),5.4,true)
+		danger = Color("fffacc")
+	else:
+		draw_polyline(poly,Color(Color("8a1710"),0.76*strength),5.4,true)
 	draw_polyline(poly,Color(danger.lerp(Color.WHITE,0.48 if progress > 0.92 else 0.1),strength),2,true)
 	if progress > 0.02 and progress < 1:
 		var fill := zone_points(e,progress)
@@ -119,9 +173,12 @@ func show_fighter(f: Dictionary):
 	var is_hero: bool = f.kind == "hero"
 	var boss: bool = f.kind == "boss"
 	f.origin = feet
-	if boss: clockwork.fan(self,f,time,screen(f.lock))
-	draw_set_transform(feet)
-	swords.paint(self,f,time)
+	if boss:
+		clockwork.fan(self,f,time,screen(f.lock))
+		dancer.paint(self,f,time)
+	else:
+		draw_set_transform(feet)
+		swords.paint(self,f,time)
 	draw_set_transform(Vector2.ZERO)
 	if mode == "title" or f.hp <= 0: return
 	if not is_hero and not boss:
@@ -130,9 +187,9 @@ func show_fighter(f: Dictionary):
 		draw_rect(Rect2(at-Vector2(2,2),Vector2(size+4,9)),Color("081122"))
 		draw_rect(Rect2(at,Vector2(float(size)*f.hp/f.maxhp,5)),Color("ffc173") if f.kind=="heavy" else Color("ff7555"))
 	if is_hero and f.state == "charge":
-		draw_arc(feet-Vector2(0,96),11,-PI/2,TAU*f.p-PI/2,28,MINT,3,true)
+		draw_arc(feet-Vector2(0,128),11,-PI/2,TAU*f.p-PI/2,28,MINT,3,true)
 	if f.state == "recover" and f.punish:
-		var y: float = 171 if boss else 116
+		var y: float = 232 if boss else 116
 		var v := feet-Vector2(0,y+sin(time*13)*3)
 		var indicator := PackedVector2Array([v-Vector2(11,7),v,v+Vector2(11,-7)])
 		draw_polyline(indicator,Color("164857"),9,true)
@@ -159,7 +216,7 @@ func cast_shadow(f: Dictionary):
 	draw_colored_polygon(PackedVector2Array([v-w,v+d*15-w*1.5,tip-w,tip+d*5+w*0.5,v+w]),shade)
 	ellipse(v,45 if boss else 30,Color("3425435c"))
 	if f.kind == "hero" and f.state in ["dash","thrust"] and f.age < 0.22:
-		var axis := Vector2(f.dir.x,f.dir.y*FLAT)
+		var axis := Vector2(f.dir.x,f.dir.y*projection)
 		for i in 3:
 			var start := v-axis*(i+1)*36-Vector2(0,38)
 			var ink := Color(0.06,0.59,0.68,0.41-0.10*i)
@@ -174,7 +231,7 @@ func effect(a: Dictionary):
 	var alpha := 1.0-t
 	match a.kind:
 		"dash":
-			var d := Vector2(a.dir.x,a.dir.y*FLAT)
+			var d := Vector2(a.dir.x,a.dir.y*projection)
 			draw_line(at-Vector2(0,43),at-Vector2(0,35)-d*52,Color(MINT,alpha*0.4),10*alpha+0.5,true)
 			draw_line(at-Vector2(0,15),at-Vector2(0,14)-d*29,Color(MINT,alpha*0.75),3,true)
 			return
