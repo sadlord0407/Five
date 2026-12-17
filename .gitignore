@@ -1,0 +1,23 @@
+# Godot 4 editor state and local credentials
+.godot/
+.import/
+android/
+export_credentials.cfg
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+.env*
+# Builds
+build/
+*.apk
+*.aab
+*.pck
+*.zip
+*.log
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
