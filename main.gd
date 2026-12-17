@@ -69,6 +69,12 @@ func frame_arena(dt: float):
 		var right := maxf(h.x,b.x)
 		var target := Vector2.ZERO
 		target.x = minf(0,left+237.0) + maxf(0,right-237.0)
+		# When the player backs into a corner, leave the near edge visible
+		# beyond a thumb resting on a button, as long as both fighters fit.
+		if h.x > 136 and left > -150:
+			target.x = maxf(target.x,minf(h.x-136,left+295.0))
+		elif h.x < -189 and right < 120:
+			target.x = minf(target.x,maxf(h.x+189,right-295.0))
 		target.y = minf(0,minf(h.y,b.y)-32) + maxf(0,maxf(h.y,b.y)-194)
 		target *= Vector2(-zoom,-zoom*projection)
 		target.y = clampf(target.y,-104.0,119.0)
@@ -252,6 +258,14 @@ func effect(a: Dictionary):
 		draw_line(p,p+dir*(2+alpha*14),Color(ink,alpha),2.6*alpha+0.2,true)
 	if t < 0.32: draw_circle(at,12*(1-t*3),Color(1,1,0.9,0.94))
 
+func foot_warning() -> bool:
+	# A fingertip can physically hide part of the floor. Mark the hero's
+	# actual contact point as well, using the same test as combat.gd.
+	if mode != "play" or hero.z > 25 or hero.iframes > 0: return false
+	for e in enemies:
+		if e.state in ["wind","hold"] and in_zone(e,hero.pos): return true
+	return false
+
 func _draw():
 	var group := intro.duplicate() if mode == "title" else enemies + [hero]
 	group.sort_custom(func(a,b): return a.pos.y < b.pos.y)
@@ -260,8 +274,13 @@ func _draw():
 		var feet := screen(f.pos)
 		cast_shadow(f)
 		if f.kind == "hero":
-			ellipse(feet,34,Color("0a728597"),4.6)
-			ellipse(feet,33,Color(MINT,0.86),1.9)
+			if foot_warning():
+				ellipse(feet,33,Color("690926"),7.3)
+				ellipse(feet,33,Color("ff283e"),5.0)
+				ellipse(feet,33,Color("fff9c4"),1.8)
+			else:
+				ellipse(feet,34,Color("0a728597"),4.6)
+				ellipse(feet,33,Color(MINT,0.86),1.9)
 			if f.state == "jump": ellipse(screen(f.home),jump_range,Color(MINT,0.4),2.1)
 		elif f.state in ["wind","hold","strike"]:
 			telegraph(f)

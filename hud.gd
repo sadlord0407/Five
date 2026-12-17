@@ -203,7 +203,32 @@ func icon(name: String, point: Vector2, col: Color, scale_factor: float = 1.0):
 			draw_line(Vector2(-19,0),Vector2(19,0),col,9,true)
 	draw_set_transform(Vector2.ZERO)
 
-func circle_button(p: Vector2, r: float, active: bool, tint: Color):
+func warning_contours() -> Array:
+	# Map the visible attack boundaries into the fixed HUD once per frame.
+	var edges := []
+	var view := global_transform.affine_inverse() * (game as Node2D).global_transform
+	for e in game.enemies:
+		if e.state not in ["wind","hold","strike"]: continue
+		var poly: PackedVector2Array = view * game.zone_points(e,1.0)
+		poly.append(poly[0])
+		edges.append(poly)
+	return edges
+
+func overlaps_warning(center: Vector2, radius: float, edges: Array) -> bool:
+	var limit := (radius+12.0)*(radius+12.0)
+	for e in edges:
+		for i in range(1,e.size()):
+			var v := Geometry2D.get_closest_point_to_segment(center,e[i-1],e[i])
+			if v.distance_squared_to(center) <= limit: return true
+	return false
+
+func circle_button(p: Vector2, r: float, active: bool, tint: Color, through := false):
+	if through:
+		# Keep the finger target and cooldown at the original position.
+		# Only the paint fades, to expose the red and white boundary.
+		draw_circle(p,r,Color("14304731" if active else "0b25341c"),true,-1,true)
+		draw_circle(p,r,Color(tint,0.51),false,1.65,true)
+		return
 	draw_circle(p,r+3,Color("0e102956"),true,-1,true)
 	draw_circle(p,r,Color("217283cb") if active else Color("16354869"),true,-1,true)
 	draw_circle(p,r,tint,false,2,true)
@@ -211,7 +236,8 @@ func circle_button(p: Vector2, r: float, active: bool, tint: Color):
 
 func controls():
 	var j := joystick()
-	circle_button(j,87,false,Color("c7dfedad"))
+	var edges := warning_contours()
+	circle_button(j,87,false,Color("c7dfedad"),overlaps_warning(j,87,edges))
 	for i in 4:
 		var d := Vector2.from_angle(i*PI/2)
 		draw_colored_polygon(PackedVector2Array([j+76*d,j+62*d+9*d.orthogonal(),j+62*d-9*d.orthogonal()]),Color("daeff7bd"))
@@ -224,7 +250,9 @@ func controls():
 		var active := captures.values().has(key)
 		var cd: float = {"dash":game.dash_cd/game.dash_max,"jump":game.jump_cd/game.MAX_JUMP,"attack":0.0}[key]
 		var color := Color("fffbeb") if key == "attack" else Color("deffff")
-		circle_button(xy,r,active,Color(color,0.46 if cd > 0 else 0.85))
+		var through := overlaps_warning(xy,r,edges)
+		circle_button(xy,r,active,Color(color,0.46 if cd > 0 else 0.85),through)
+		if through: color.a = 0.73
 		if cd > 0:
 			draw_arc(xy,r-4,-PI/2,-PI/2+TAU*(1-cd),42,color,5,true)
 			label("%.1f" % (game.dash_cd if key=="dash" else game.jump_cd),xy.x,xy.y,28,color,BOLD)
